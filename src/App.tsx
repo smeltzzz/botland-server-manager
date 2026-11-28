@@ -430,6 +430,7 @@ export default function App() {
   const mainPane = useRef<HTMLElement | null>(null);
   const focusAfterNavigation = useRef(false);
   const focusAfterTab = useRef<Tab | null>(null);
+  const focusAfterTabFrame = useRef<number | null>(null);
   const snapshotVersion = useRef(0);
   const snapshotRequest = useRef(0);
   // The game page currently open, readable from async callbacks that outlive a render.
@@ -489,14 +490,27 @@ export default function App() {
     document.title = selectedId ? t('{game} — {section} · botLANd', { game: game?.short || selectedId, section: label }) : t('botLANd Server Manager');
   }, [selectedId, tab, game?.short, locale]);
   useEffect(() => {
+    if (focusAfterNavigation.current) {
+      focusAfterTab.current = null;
+      if (focusAfterTabFrame.current !== null) window.cancelAnimationFrame(focusAfterTabFrame.current);
+      focusAfterTabFrame.current = null;
+      return;
+    }
     if (focusAfterTab.current !== tab) return;
     const target = focusAfterTab.current;
     focusAfterTab.current = null;
-    window.requestAnimationFrame(() => document.getElementById(`tab-${target}`)?.focus());
+    if (focusAfterTabFrame.current !== null) window.cancelAnimationFrame(focusAfterTabFrame.current);
+    focusAfterTabFrame.current = window.requestAnimationFrame(() => {
+      focusAfterTabFrame.current = null;
+      document.getElementById(`tab-${target}`)?.focus();
+    });
   }, [tab]);
   useEffect(() => {
     if (focusAfterNavigation.current) {
       focusAfterNavigation.current = false;
+      focusAfterTab.current = null;
+      if (focusAfterTabFrame.current !== null) window.cancelAnimationFrame(focusAfterTabFrame.current);
+      focusAfterTabFrame.current = null;
       mainPane.current?.focus();
     }
   }, [selectedId, tab]);

@@ -2,6 +2,12 @@
 
 Notable changes to botLANd Server Manager are recorded here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.2.40
+
+### Accessibility
+
+- Prevent a pending keyboard-tab focus callback from overriding the main-content focus when navigating between games or back to the Dashboard.
+
 ## 1.2.39
 
 ### Verification

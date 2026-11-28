@@ -355,6 +355,7 @@ app.whenReady().then(async () => {
     await executeRenderer(win, "document.querySelector('.server-card .card-open').click()");
     await waitFor(win, '.detail-tabs');
     await waitForCondition(win, `document.querySelector('.detail-hero-image')?.complete`);
+    await waitForCondition(win, "document.activeElement?.tagName === 'MAIN'");
     assert.match(await executeRenderer(win, "document.querySelector('.detail-hero-image')?.getAttribute('src')"), /^botland-art:\/\/artwork\/cod4\/hero\?v=/, 'the game header loads over the artwork scheme');
     const manageFocus = await executeRenderer(win, "({ active: document.activeElement?.tagName, label: document.querySelector('main')?.getAttribute('aria-label') })");
     assert.equal(manageFocus.active, 'MAIN');
@@ -408,14 +409,16 @@ app.whenReady().then(async () => {
     win.setSize(640, 900);
     await executeRenderer(win, "(() => { const tab = [...document.querySelectorAll('.detail-tabs button')].find(button => button.textContent.includes('Configuration')); tab.focus(); tab.click(); })()");
     await waitFor(win, '.config-field-grid input');
+    await waitForCondition(win, "document.activeElement?.dataset?.tab === 'configuration'");
     // Switching tabs keeps focus on the activated tab instead of jumping to <main>.
     const tabFocus = await executeRenderer(win, "({ active: document.activeElement?.textContent || '', label: document.querySelector('main')?.getAttribute('aria-label') })");
     assert.equal(tabFocus.active, 'Configuration');
     assert.equal(tabFocus.label, 'Call of Duty 4 — Configuration');
     await executeRenderer(win, "(() => { const game = document.querySelector('.game-nav-item'); game.focus(); game.click(); })()");
     await waitFor(win, '.setup-wizard');
-    const sameGameNavigationFocus = await executeRenderer(win, "({ active: document.activeElement?.tagName, label: document.querySelector('main')?.getAttribute('aria-label') })");
-    assert.equal(sameGameNavigationFocus.active, 'MAIN');
+    await waitForCondition(win, "document.activeElement?.tagName === 'MAIN'");
+    const sameGameNavigationFocus = await executeRenderer(win, "({ active: document.activeElement?.tagName, activeText: document.activeElement?.textContent?.trim(), activeTab: document.activeElement?.dataset?.tab, selectedTab: document.querySelector('.detail-tabs [aria-selected=true]')?.dataset?.tab, label: document.querySelector('main')?.getAttribute('aria-label') })");
+    assert.equal(sameGameNavigationFocus.active, 'MAIN', JSON.stringify(sameGameNavigationFocus));
     assert.equal(sameGameNavigationFocus.label, 'Call of Duty 4 — Overview');
     await executeRenderer(win, "document.querySelector('.detail-primary .text-action').click()");
     await waitFor(win, '.config-field-grid input');
