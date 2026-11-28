@@ -179,6 +179,23 @@ test('bounded concurrency/queue take exact-size snapshots before waiting and dra
   clean(queued);
 });
 
+test('byte budget bounds active and queued archive snapshots and releases capacity on completion', async () => {
+  const fake = controlled();
+  const cpu = new ArchiveCpu({ Worker: fake.Worker, concurrency: 1, maxQueued: 8, maxOutstandingBytes: 12 });
+  const first = cpu.readModArchive(Buffer.alloc(8));
+  const refused = cpu.readModArchive(Buffer.alloc(8));
+  await assert.rejects(refused, /memory limit reached/u);
+  assert.equal(fake.workers.length, 1, 'refused inputs are rejected before snapshot allocation or worker creation');
+  fake.workers[0].succeed();
+  await first;
+  clean(fake.workers[0]);
+  const retry = cpu.readModArchive(Buffer.alloc(8));
+  assert.equal(fake.workers.length, 2, 'a completed job returns its byte reservation');
+  fake.workers[1].succeed();
+  await retry;
+  clean(fake.workers[1]);
+});
+
 test('two independent jobs can complete out of order without mixing results or exceeding the worker bound', async () => {
   const fake = controlled();
   const cpu = new ArchiveCpu({ Worker: fake.Worker, concurrency: 2, maxQueued: 2 });

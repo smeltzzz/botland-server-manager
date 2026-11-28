@@ -20,13 +20,23 @@ export function seedGameLogs(id: GameId, entries: LogEntry[]) {
 }
 
 const requests = new Map<GameId, number>();
+const revisions = new Map<GameId, number>();
+const recentAppends = new Map<GameId, { revision: number; entry: LogEntry }[]>();
 export async function loadGameLogs(id: GameId) {
   const request = (requests.get(id) || 0) + 1;
   requests.set(id, request);
+  const revision = revisions.get(id) || 0;
   try {
     const entries = await window.manager.getLogs(id);
-    // An older request finishing late must not replace a newer seed.
-    if (requests.get(id) === request && Array.isArray(entries)) seedGameLogs(id, entries);
+    // An older request finishing late must not replace a newer seed. Preserve
+    // live events received after this request began: the main process may have
+    // captured its history before those events reached the renderer.
+    if (requests.get(id) === request && Array.isArray(entries)) {
+      const history = entries.slice(-LIMIT);
+      const live = (recentAppends.get(id) || []).filter(item => item.revision > revision).map(item => item.entry);
+      const count = overlap(history, live);
+      seedGameLogs(id, [...history, ...live.slice(count)]);
+    }
   } catch { /* The console keeps what it already has. */ }
 }
 
@@ -51,6 +61,11 @@ export function appendLogs(batch: Partial<Record<GameId, LogEntry[]>>) {
     // first lines; skip that overlap so a line is never shown twice.
     const fresh = entries.slice(overlap(current, entries));
     if (!fresh.length) continue;
+    const appended = recentAppends.get(id) || [];
+    let revision = revisions.get(id) || 0;
+    for (const entry of fresh) appended.push({ revision: ++revision, entry });
+    revisions.set(id, revision);
+    recentAppends.set(id, appended.slice(-LIMIT));
     lines.set(id, [...current, ...fresh].slice(-LIMIT));
     changed = true;
   }

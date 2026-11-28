@@ -29,6 +29,17 @@ test('browser preview enforces BO1 firewall and duplicate-start safeguards', asy
   await manager.stop('bo1');
 });
 
+test('browser preview refuses a UDP port already reserved by another managed server', async () => {
+  const manager = await demoManager();
+  await manager.saveOptions('bo1', { port: 28962 });
+  await manager.firewallApply('bo1');
+  await manager.start('cod4');
+  await assert.rejects(manager.start('bo1'), /UDP 28962 is already assigned to another running server/u);
+  await manager.stop('cod4');
+  await manager.start('bo1');
+  await manager.stop('bo1');
+});
+
 test('browser preview keeps firewall rules on the applied port, including running-to-next-start drift', async () => {
   const manager = await demoManager();
   await manager.firewallApply('bo1');

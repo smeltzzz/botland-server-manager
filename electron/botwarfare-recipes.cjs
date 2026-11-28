@@ -26,6 +26,15 @@ const CLIENT_ID_LINES = [
   '}',
 ];
 
+// CoD4x hosting conditions (Nov 2026) require bot names prefixed with [BOT].
+// Bot Warfare reads scriptdata/botnames.txt one name per line; CoD4 shows at
+// most 15 characters, so every name keeps the prefix plus up to 10 characters.
+const COD4_BOT_NAMES = Object.freeze(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima', 'Mike', 'November', 'Oscar', 'Papa', 'Quebec', 'Romeo', 'Sierra', 'Tango', 'Uniform', 'Victor', 'Whiskey', 'Xray', 'Yankee', 'Zulu'].map(name => `[BOT]${name}`));
+
+function cod4BotNames() {
+  return Buffer.from(COD4_BOT_NAMES.join('\n') + '\n', 'utf8');
+}
+
 function required(entries, name) {
   const bytes = entries.get(name);
   if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error(`Bot Warfare archive missing required file: ${name}`);
@@ -105,6 +114,7 @@ function cod4Development(entries, files, patches) {
   files.set('z_svr_bots.iwd', Buffer.from(zipSync(content, { level: 6, mtime: new Date(1980, 0, 1) })));
   files.set(CALLBACK, callback);
   waypoints(entries, root + 'scriptdata/waypoints/', files);
+  files.set('scriptdata/botnames.txt', cod4BotNames());
   patches.push('CoD4: build IWD from source maps/ and scripts/ (excluding .gsx)');
 }
 
@@ -135,6 +145,7 @@ function recipeFor(id, channel, entries) {
     files.set('z_svr_bots.iwd', Buffer.from(required(entries, COD4_ROOT + 'z_svr_bots.iwd')));
     files.set(CALLBACK, patchCallback(required(entries, COD4_ROOT + CALLBACK), patches));
     waypoints(entries, COD4_ROOT + 'scriptdata/waypoints/', files, true);
+    files.set('scriptdata/botnames.txt', cod4BotNames());
   } else if (id === 'mw2') {
     // IW4x in this app runs with fs_game empty and looks for IWDs in userraw.
     files.set('z_svr_bots.iwd', Buffer.from(required(entries, MW2_ROOT + 'z_svr_bots.iwd')));
@@ -154,4 +165,4 @@ function recipeFor(id, channel, entries) {
   return { ...TARGETS[id], files, patches };
 }
 
-module.exports = { recipeFor };
+module.exports = { recipeFor, COD4_BOT_NAMES };

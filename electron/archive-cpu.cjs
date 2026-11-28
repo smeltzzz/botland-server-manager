@@ -5,6 +5,9 @@ const { restoreError, restoreFiles, restorePlan } = require('./archive-cpu-proto
 
 const WORKERS = 2;
 const QUEUED = 8;
+// Queue count alone is not a memory bound: each request owns an input snapshot
+// up to 80 MB. Cap compressed bytes across active and queued workers as well.
+const MAX_OUTSTANDING_BYTES = 160 * 1024 * 1024;
 const TIMEOUT_MS = 120_000;
 const workerFile = path.join(__dirname, 'archive-cpu-worker.cjs');
 const games = new Set(['cod4', 'mw2', 'mw3', 'waw', 'bo1', 'bo2']);
@@ -12,17 +15,21 @@ const games = new Set(['cod4', 'mw2', 'mw3', 'waw', 'bo1', 'bo2']);
 class ArchiveCpu {
   #queue = [];
   #active = 0;
+  #outstandingBytes = 0;
   // Worker injection and lower concurrency/queue limits are offline test seams.
   // Production uses a shared bounded queue, not an unbounded worker per caller.
-  constructor({ Worker: WorkerClass = Worker, concurrency = WORKERS, maxQueued = QUEUED, timeoutMs = TIMEOUT_MS } = {}) {
+  constructor({ Worker: WorkerClass = Worker, concurrency = WORKERS, maxQueued = QUEUED,
+    maxOutstandingBytes = MAX_OUTSTANDING_BYTES, timeoutMs = TIMEOUT_MS } = {}) {
     if (typeof WorkerClass !== 'function' || !Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > WORKERS ||
         !Number.isSafeInteger(maxQueued) || maxQueued < 0 || maxQueued > QUEUED ||
+        !Number.isSafeInteger(maxOutstandingBytes) || maxOutstandingBytes < 1 || maxOutstandingBytes > MAX_OUTSTANDING_BYTES ||
         !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > TIMEOUT_MS) {
       throw new TypeError('Invalid archive CPU worker options.');
     }
     this.Worker = WorkerClass;
     this.concurrency = concurrency;
     this.maxQueued = maxQueued;
+    this.maxOutstandingBytes = maxOutstandingBytes;
     this.timeoutMs = timeoutMs;
   }
   readModArchive(input, options = {}) {
@@ -40,13 +47,25 @@ class ArchiveCpu {
     if (this.#active >= this.concurrency && this.#queue.length >= this.maxQueued) {
       throw new Error('Archive processing queue is full. Retry after the current install finishes.');
     }
+    if (this.#outstandingBytes + input.byteLength > this.maxOutstandingBytes) {
+      throw new Error('Archive processing memory limit reached. Retry after the current install finishes.');
+    }
     // Snapshot borrowed bytes before the first await. In particular, a download
     // already SHA-256-checked by the installer must not change while queued. A
     // dedicated backing store avoids detaching callers' Buffers or Node slabs.
-    const bytes = new Uint8Array(input.byteLength);
-    bytes.set(input);
+    // Reserve the byte budget before copying so rejected jobs cannot briefly
+    // exceed the memory bound.
+    this.#outstandingBytes += input.byteLength;
+    let bytes;
+    try {
+      bytes = new Uint8Array(input.byteLength);
+      bytes.set(input);
+    } catch (error) {
+      this.#outstandingBytes -= input.byteLength;
+      throw error;
+    }
     return new Promise((resolve, reject) => {
-      this.#queue.push({ request: { operation, input: bytes, limits, ...extra }, resolve, reject });
+      this.#queue.push({ request: { operation, input: bytes, limits, ...extra }, bytes: input.byteLength, resolve, reject });
       this.#drain();
     });
   }
@@ -62,6 +81,7 @@ class ArchiveCpu {
   }
   #complete(job, error, value) {
     this.#active--;
+    this.#outstandingBytes -= job.bytes;
     this.#drain();
     if (error) job.reject(error);
     else job.resolve(value);

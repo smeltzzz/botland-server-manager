@@ -376,6 +376,18 @@ app.whenReady().then(async () => {
       assert.equal(motion.reduced, true);
       assert.equal(motion.iterations, '1');
       assert.ok(parseFloat(motion.duration) <= 0.00001);
+      await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'more' }] });
+      const contrast = await executeRenderer(win, `({
+        active: matchMedia('(prefers-contrast: more)').matches,
+        panelBorder: getComputedStyle(document.querySelector('.panel')).borderTopColor,
+      })`);
+      assert.equal(contrast.active, true);
+      assert.equal(contrast.panelBorder, 'rgb(143, 140, 130)', 'increased contrast must strengthen low-visibility panel boundaries');
+      await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+      const forcedColors = await executeRenderer(win, `({ active: matchMedia('(forced-colors: active)').matches,
+        toggle: getComputedStyle(document.querySelector('.toggle')).forcedColorAdjust })`);
+      assert.equal(forcedColors.active, true);
+      assert.equal(forcedColors.toggle, 'none', 'the toggle state indicator must survive forced-colors mode');
     } finally { win.webContents.debugger.detach(); }
     // At the short minimum desktop size, every game section must fit without
     // horizontal page scrolling (vertical scrolling and tab-strip scrolling are fine).
@@ -405,6 +417,12 @@ app.whenReady().then(async () => {
     const sameGameNavigationFocus = await executeRenderer(win, "({ active: document.activeElement?.tagName, label: document.querySelector('main')?.getAttribute('aria-label') })");
     assert.equal(sameGameNavigationFocus.active, 'MAIN');
     assert.equal(sameGameNavigationFocus.label, 'Call of Duty 4 — Overview');
+    await executeRenderer(win, "document.querySelector('.detail-primary .text-action').click()");
+    await waitFor(win, '.config-field-grid input');
+    await waitForCondition(win, "document.activeElement?.dataset?.tab === 'configuration'");
+    assert.equal(await executeRenderer(win, "document.activeElement?.dataset?.tab || ''"), 'configuration', 'an in-panel shortcut returns focus to its selected tab');
+    await executeRenderer(win, "[...document.querySelectorAll('.detail-tabs button')].find(button => button.textContent.includes('Overview')).click()");
+    await waitFor(win, '.setup-wizard');
     await executeRenderer(win, "([...document.querySelectorAll('.detail-tabs button')].find(button => button.textContent.includes('Configuration'))).click()");
     await waitFor(win, '.config-field-grid input');
     const width = await executeRenderer(win, '({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth })');
@@ -991,7 +1009,7 @@ app.whenReady().then(async () => {
     assert.equal(engineControls.engines[0].disabled, false);
     assert.match(engineControls.engines[0].name, /Call of Duty 4/);
     assert.equal(engineControls.engines[1].disabled, true);
-    assert.match(engineControls.missingHint, /Choose MW2 folder first/);
+    assert.match(engineControls.missingHint, /Choose the MW2 game folder on its Overview first/);
     assert.match(engineControls.plutonium, /Plutonium/);
     // Declining an engine update confirmation must not call IPC.
     await executeRenderer(win, "document.querySelector('.root-button[data-engine=cod4]').click()");
@@ -1007,6 +1025,7 @@ app.whenReady().then(async () => {
     await waitFor(win, '.state-chip.attention');
     assert.equal(await executeRenderer(win, "document.querySelector('.detail-hero-action .primary-button')?.disabled"), true);
     assert.equal(await executeRenderer(win, "document.querySelector('.root-button[data-engine=cod4]')?.disabled"), true);
+    assert.match(await executeRenderer(win, "document.getElementById(document.querySelector('.root-button[data-engine=cod4]')?.getAttribute('aria-describedby'))?.textContent || ''"), /being updated/i);
     assert.match(await executeRenderer(win, "document.querySelector('.launch-blocked-reason')?.textContent"), /engine update to finish/i);
     assert.match(await executeRenderer(win, "[...document.querySelectorAll('.panel')].find(panel => panel.querySelector('h2')?.textContent === 'Server readiness')?.querySelector('.readiness-pill')?.textContent"), /ENGINE UPDATING/);
     assert.equal(await executeRenderer(win, "document.querySelector('.all-clear')"), null);
@@ -1124,9 +1143,10 @@ async function verifyKeyboardAndConsole(win) {
   await executeRenderer(win, "document.querySelector('[data-game=cod4]').click()");
   await answerConfirmIfOpen(win, true);
   await waitFor(win, '.setup-wizard');
-  const tabs = await executeRenderer(win, "[...document.querySelectorAll('.detail-tabs [role=tab]')].map(tab => ({ id: tab.dataset.tab, selected: tab.getAttribute('aria-selected'), index: tab.tabIndex }))");
+  const tabs = await executeRenderer(win, "[...document.querySelectorAll('.detail-tabs [role=tab]')].map(tab => ({ id: tab.dataset.tab, selected: tab.getAttribute('aria-selected'), index: tab.tabIndex, controls: document.getElementById(tab.getAttribute('aria-controls'))?.getAttribute('role') }))");
   assert.equal(tabs.filter(tab => tab.index === 0).length, 1, 'A tablist has one keyboard entry point');
   assert.ok(tabs.every(tab => tab.index === (tab.selected === 'true' ? 0 : -1)), 'Only the selected tab belongs to the page Tab order');
+  assert.ok(tabs.every(tab => tab.controls === 'tabpanel'), 'Every tab controls an existing tabpanel, including inactive panels');
   await executeRenderer(win, "document.querySelector('[data-tab=overview]').focus()");
   for (const [key, expected] of [['Right', 'configuration'], ['End', 'console'], ['Home', 'overview'], ['Left', 'console'], ['Home', 'overview'], ['Right', 'configuration']]) {
     await pressKey(win, key);

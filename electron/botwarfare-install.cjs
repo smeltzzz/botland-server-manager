@@ -25,7 +25,7 @@ function safeName(name) {
 function allowed(id, name) {
   safeName(name);
   const waypoint = /^scriptdata\/waypoints\/[^/]+\.csv$/iu.test(name);
-  if (id === 'cod4') return name === 'z_svr_bots.iwd' || name === 'maps/mp/gametypes/_callbacksetup.gsx' || waypoint;
+  if (id === 'cod4') return name === 'z_svr_bots.iwd' || name === 'maps/mp/gametypes/_callbacksetup.gsx' || name === 'scriptdata/botnames.txt' || waypoint;
   if (id === 'mw2') return name === 'z_svr_bots.iwd' || waypoint;
   if (id === 'mw3' || id === 'waw') return name === 'z_svr_bots.iwd';
   if (id === 'bo1') return ['description.txt', 'mod.ff', 'mp_bots.iwd'].includes(name);

@@ -70,7 +70,7 @@ test('all six fixture ZIP recipes install to fixed paths and record verified pro
     bo2: 'app-data/Plutonium/storage/t6/scripts/mp',
   };
   const expected = {
-    cod4: ['z_svr_bots.iwd', 'maps/mp/gametypes/_callbacksetup.gsx', 'scriptdata/waypoints/mp_crash_wp.csv'],
+    cod4: ['z_svr_bots.iwd', 'maps/mp/gametypes/_callbacksetup.gsx', 'scriptdata/waypoints/mp_crash_wp.csv', 'scriptdata/botnames.txt'],
     mw2: ['z_svr_bots.iwd', 'scriptdata/waypoints/mp_rust_wp.csv'],
     mw3: ['z_svr_bots.iwd'], waw: ['z_svr_bots.iwd'],
     bo1: ['description.txt', 'mod.ff', 'mp_bots.iwd'], bo2: ['bots.gsc', 'bots_adapter_pt6.gsc'],

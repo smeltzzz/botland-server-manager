@@ -45,7 +45,11 @@ test('stable CoD4 installs only the mod payload, patches callback once and prese
     assertPlan(plan, 'game', undefined, 'mods/mp_bots', [
       'z_svr_bots.iwd', callbackName,
       'scriptdata/waypoints/mp_crash_wp.csv', 'scriptdata/waypoints/mp_bog_wp.csv',
+      'scriptdata/botnames.txt',
     ]);
+    const names = plan.files.get('scriptdata/botnames.txt').toString().trim().split('\n');
+    assert.ok(names.length >= 18);
+    assert.ok(names.every(name => name.startsWith('[BOT]') && name.length <= 15), 'CoD4x hosting rule: [BOT] prefix within 15 chars');
     assert.deepEqual(plan.files.get('z_svr_bots.iwd'), binary);
     assert.deepEqual(plan.patches, ['Cod4R clientid initialization']);
     const patched = plan.files.get(callbackName).toString();
@@ -145,7 +149,7 @@ test('development CoD4 builds a source IWD, excludes .gsx and keeps patched call
   });
   const plan = recipeFor('cod4', 'development', source);
   assertPlan(plan, 'game', undefined, 'mods/mp_bots', [
-    'z_svr_bots.iwd', callbackName, 'scriptdata/waypoints/mp_crash_wp.csv',
+    'z_svr_bots.iwd', callbackName, 'scriptdata/waypoints/mp_crash_wp.csv', 'scriptdata/botnames.txt',
   ]);
   assert.deepEqual([...readModArchive(plan.files.get('z_svr_bots.iwd')).keys()], [
     'maps/mp/bots/_bot.gsc', 'maps/mp/bots/waypoints/_custom_map.gsc',

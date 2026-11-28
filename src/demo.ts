@@ -138,6 +138,9 @@ export function createDemoManager(): ManagerApi {
       const game = find(id);
       if (!game.installed || game.blockers.length) throw new Error('Resolve the setup checks before starting.');
       if (game.status !== 'stopped') throw new Error('This server is already starting or running.');
+      const port = game.options.port;
+      const conflict = snapshot.games.find(other => other.id !== id && other.status !== 'stopped' && (other.activePort ?? other.options.port) === port);
+      if (conflict) throw new Error(`UDP ${port} is already assigned to another running server.`);
       if (game.modBusy) throw new Error('Wait for the Bot Warfare change to finish before starting this server.');
       if (game.engineBusy) throw new Error('Wait for the engine update to finish before starting this server.');
       if (id === 'bo1' && (firewallRules.bo1?.scope !== 'any' || firewallRules.bo1.port !== game.options.port)) throw new Error('A verified public inbound UDP firewall rule is required before starting BO1.');
