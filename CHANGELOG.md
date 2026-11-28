@@ -2,6 +2,12 @@
 
 Notable changes to botLANd Server Manager are recorded here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.2.37
+
+### Verification
+
+- Make the release-workflow assertions accept both LF and CRLF checkouts so Windows CI can validate the separated publication job.
+
 ## 1.2.36
 
 ### Security and reliability

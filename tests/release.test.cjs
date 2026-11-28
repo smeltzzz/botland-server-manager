@@ -51,13 +51,13 @@ test('tagged builds publish installer, portable app and checksums with write acc
   const buildJob = source.slice(buildStart, publishStart);
   const publishJob = source.slice(publishStart);
   assert.match(buildJob, /if: startsWith\(github\.ref, 'refs\/tags\/v'\)/u);
-  assert.match(buildJob, /contents: read\n\s+id-token: write\n\s+attestations: write/u);
+  assert.match(buildJob, /contents: read\r?\n\s+id-token: write\r?\n\s+attestations: write/u);
   assert.doesNotMatch(buildJob, /contents: write/u);
   assert.match(buildJob, /persist-credentials: false/u);
   assert.match(buildJob, /name: botland-windows-\$\{\{ github\.ref_name \}\}/u);
   assert.match(buildJob, /release\/SHA256SUMS\.txt/u);
   assert.match(publishJob, /needs: windows-release/u);
-  assert.match(publishJob, /permissions:\n\s+contents: write\n/u);
+  assert.match(publishJob, /permissions:\r?\n\s+contents: write\r?\n/u);
   assert.match(publishJob, /actions\/download-artifact@v7/u);
   assert.doesNotMatch(publishJob, /npm ci|npm run dist:win/u);
   assert.match(publishJob, /GH_TOKEN: \$\{\{ github\.token \}\}/u);
