@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { profileFor } = require('./profiles.cjs');
+const { assertSafeDescendant, ensureSafeDirectory } = require('./path-safety.cjs');
 
 /**
  * A deliberately small, non-secret starting point. Eighteen slots (the IW5
@@ -39,20 +40,19 @@ function starterText(id) {
 async function createStarterConfig(id, gamePath) {
   const profile = profileFor(id);
   if (typeof gamePath !== 'string' || !gamePath.trim() || !path.isAbsolute(gamePath)) throw new Error('Select an installed game folder first.');
-  const root = path.resolve(gamePath);
+  const selectedRoot = path.resolve(gamePath);
   let stat;
-  try { stat = await fs.stat(root); }
+  try { stat = await fs.stat(selectedRoot); }
   catch (error) { if (error.code === 'ENOENT') throw new Error('Select an installed game folder first.'); throw error; }
   if (!stat.isDirectory()) throw new Error('Select an installed game folder first.');
-  const file = path.join(root, profile.config);
-  const parent = path.dirname(file);
-  await fs.mkdir(parent, { recursive: true });
-  // Do not follow a pre-existing config-directory symlink outside the game
-  // folder. Resolving the root also permits a deliberately selected symlinked
-  // game folder without writing elsewhere relative to that selection.
-  const [realRoot, realParent] = await Promise.all([fs.realpath(root), fs.realpath(parent)]);
-  const relative = path.relative(realRoot, realParent);
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error('Config directory is outside the selected game folder.');
+  // Resolve the selected root once (game roots may themselves be junctions),
+  // then create missing profile directories one component at a time so a child
+  // junction is never followed while preparing the destination.
+  const realRoot = await fs.realpath(selectedRoot);
+  const intendedFile = path.join(realRoot, profile.config);
+  const parent = await ensureSafeDirectory(realRoot, path.dirname(intendedFile));
+  const file = path.join(parent, path.basename(intendedFile));
+  await assertSafeDescendant(realRoot, file, { allowMissingLeaf: true });
   // Publish complete bytes with an exclusive hard link: rename on Windows could
   // replace an existing config. A failed stage/link leaves no partial config.
   const staged = path.join(parent, `.botland-starter-${crypto.randomUUID()}.tmp`);
@@ -64,6 +64,7 @@ async function createStarterConfig(id, gamePath) {
     await handle.close();
     handle = undefined;
     try {
+      await assertSafeDescendant(realRoot, file, { allowMissingLeaf: true });
       await fs.link(staged, file);
     } catch (error) {
       // Some game libraries sit on exFAT/FAT, which cannot create hard links.

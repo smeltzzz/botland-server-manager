@@ -161,6 +161,14 @@ async function ipcFixture(options = {}) {
     './renderer-protocol.cjs': require('../electron/renderer-protocol.cjs'),
     './ipc-validate.cjs': require('../electron/ipc-validate.cjs'),
     './window-state.cjs': require('../electron/window-state.cjs'),
+    './settings-migration.cjs': { async migrateSettings(oldRoot, newRoot) {
+      migrationCalls.push(['mkdir', newRoot, { recursive: true }]);
+      if (options.migrationMkdirError) throw options.migrationMkdirError;
+      for (const name of ['settings.json', 'keys.json', 'botwarfare-sources.json']) {
+        migrationCalls.push(['copyFile', path.join(oldRoot, name), path.join(newRoot, name), 1]);
+        if (options.migrationCopyError && !['ENOENT', 'EEXIST'].includes(options.migrationCopyError.code)) throw options.migrationCopyError;
+      }
+    } },
     './profiles.cjs': { profileFor },
     './schema.cjs': { sourceRepos: {} },
   };

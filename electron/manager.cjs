@@ -19,6 +19,7 @@ const { ServerLogTail } = require('./log-tail.cjs');
 const { redactLog } = require('./session-logs.cjs');
 const { buildFirewallApplyLines, buildFirewallRemoveLines } = require('./firewall-rule.cjs');
 const { SOURCES } = require('./botwarfare-source.cjs');
+const { assertSafeDescendant, MAX_CONFIG_BYTES, readFileBounded } = require('./path-safety.cjs');
 const exec = promisify(execFile);
 const safeName = /^[a-z0-9_]+$/i;
 async function exists(file) { try { await fs.access(file); return true; } catch { return false; } }
@@ -31,8 +32,11 @@ function isPlainObject(value) { return !!value && typeof value === 'object' && !
 // never line text), say what to fix so users are not left guessing.
 function configReadBlocker(profile, error) {
   const base = `Could not read server config: ${profile.config.replaceAll('/', '\\')}`;
-  const reason = String(error?.message || '').match(/^Cannot safely read config( \(line \d+\))?: (.{1,200})$/);
-  return reason ? `${base}${reason[1] || ''} - ${reason[2]}` : base;
+  const message = String(error?.message || '');
+  const reason = message.match(/^Cannot safely read config( \(line \d+\))?: (.{1,200})$/);
+  if (reason) return `${base}${reason[1] || ''} - ${reason[2]}`;
+  if (message === 'Config file exceeds the 8 MiB safety limit.') return `${base} - ${message}`;
+  return base;
 }
 // Resolves true once isClosed() holds (checked on 'close'), or false after ms.
 function waitForClose(child, isClosed, ms) {
@@ -503,7 +507,7 @@ class ServerManager {
     const profile = profileFor(id);
     const options = this.options(id);
     const gamePath = await this.gamePath(id);
-    const configPath = path.join(gamePath, profile.config);
+    let configPath = path.join(gamePath, profile.config);
     const blockers = [];
     const warnings = [];
     const pathSource = this.instances.get(id)?.pathSource || (options.gamePath ? 'manual' : gamePath ? 'steam' : 'none');
@@ -517,12 +521,23 @@ class ServerManager {
     const setup = { folder: installed, engine: plutonium ? null : false, plutonium: plutonium ? false : null,
       key: plutonium ? keyStatus === 'stored' : null, bots: false, config: false, maps: false };
     const count = () => blockers.length;
+    let configPathSafe = false;
+    let configRoot = gamePath;
     if (!installed) {
       blockers.push(gamePath
         ? `${profile.short} multiplayer files were not found in ${gamePath}. Choose the folder containing the game executable.`
         : `${profile.short} was not found in your Steam libraries. Choose its installed game folder to continue.`);
     } else {
-      configMissing = !await exists(configPath);
+      configPathSafe = true;
+      try {
+        const safe = await assertSafeDescendant(gamePath, configPath, { allowMissingLeaf: true, rejectHardLinks: true });
+        configPath = safe.target;
+        configRoot = safe.root;
+      } catch (error) {
+        configPathSafe = false;
+        blockers.push(configReadBlocker(profile, error));
+      }
+      configMissing = configPathSafe && !await exists(configPath);
       if (configMissing) blockers.push(`Server config missing at ${configPath}. Click Create server config in this game's setup checklist.`);
       const engineStart = count();
       if (profile.id === 'cod4' && !await isFile(path.join(gamePath, profile.executable))) blockers.push(`Cod4R/IW3x DedRun missing at ${path.join(gamePath, profile.executable)}. Follow the IW3x hosting guide to install it; stock CoD4x is not supported.`);
@@ -602,14 +617,15 @@ class ServerManager {
     // Read every installed title's base config here, not only in snapshot():
     // Start calls check() directly and must fail closed on unreadable files.
     // Without a game folder configPath is relative to the working directory.
-    if (installed && !configMissing) {
+    if (installed && configPathSafe && !configMissing) {
       try {
         const stat = await fs.stat(configPath);
         if (!stat.isFile()) throw new Error('Not a regular config file.');
+        if (stat.size > MAX_CONFIG_BYTES) throw new Error('Config file exceeds the 8 MiB safety limit.');
         // Decode like the editor does; malformed UTF-16 must not reach the game.
         // Existing values are not revalidated against editor-only limits: this
         // preflight checks readability, not whether users may edit those values.
-        const text = await this.cachedConfigText(configPath, stat);
+        const text = await this.cachedConfigText(configPath, stat, configRoot);
         config = parseConfig(text, { id, target: 'base', mode: options.mode });
         const body = withoutBlockComments(text);
         if (id === 'mw3' || id === 'bo2') {
@@ -632,17 +648,22 @@ class ServerManager {
         }
       } catch (error) { blockers.push(configReadBlocker(profile, error)); }
     }
-    setup.config = installed && !configMissing && count() === configStart;
+    setup.config = installed && configPathSafe && !configMissing && count() === configStart;
     return { gamePath, installed, pathSource, keyStatus, keyReason, configMissing, setup, blockers, warnings, options, config };
   }
-  // Decoded base-config text, reused while path + mtime + size are unchanged.
+  // Decoded base-config text, reused while path, timestamps, size and file identity are unchanged.
   // App writes also clear the cache explicitly (see invalidateConfigCache).
-  async cachedConfigText(file, stat) {
+  async cachedConfigText(file, stat, root) {
+    if (stat.size > MAX_CONFIG_BYTES) throw new Error('Config file exceeds the 8 MiB safety limit.');
+    if (root) await assertSafeDescendant(root, file, { rejectHardLinks: true });
     const key = path.resolve(file).toLowerCase();
     const cached = this.configCache.get(key);
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.text;
-    const text = decode(await fs.readFile(file)).text;
-    this.configCache.set(key, { mtimeMs: stat.mtimeMs, size: stat.size, text });
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size && cached.ctimeMs === stat.ctimeMs
+      && cached.dev === stat.dev && cached.ino === stat.ino) return cached.text;
+    const bytes = await readFileBounded(file, MAX_CONFIG_BYTES);
+    if (root) await assertSafeDescendant(root, file, { rejectHardLinks: true });
+    const text = decode(bytes).text;
+    this.configCache.set(key, { mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, dev: stat.dev, ino: stat.ino, size: stat.size, text });
     return text;
   }
   invalidateConfigCache() { this.configCache.clear(); }
@@ -862,17 +883,20 @@ class ServerManager {
     // The mode also names base-config rule fields (scr_<mode>_*), so validate it for every target.
     if (typeof selectedMode !== 'string' || !safeName.test(selectedMode)) throw new Error('Invalid mode name.');
     schemaFor(id, target, selectedMode);
-    if (target === 'base') return { file: path.join(gamePath, profile.config), mode: selectedMode };
+    if (target === 'base') {
+      const safe = await assertSafeDescendant(gamePath, path.join(gamePath, profile.config), { allowMissingLeaf: true, rejectHardLinks: true });
+      return { file: safe.target, root: safe.root, mode: selectedMode };
+    }
     const modes = await modeOptions(profile, gamePath);
     if (!modes.some(item => item.value === selectedMode)) throw new Error('Selected mode is not installed.');
     const file = id === 'mw3' ? path.join(gamePath, 'admin', `${selectedMode}.dsr`)
       : path.join(gamePath, 'main', 'gamesettings', `${selectedMode}.cfg`);
-    if (!await isFile(file)) throw new Error('Mode rules file is missing.');
-    return { file, mode: selectedMode };
+    const safe = await assertSafeDescendant(gamePath, file, { rejectHardLinks: true });
+    return { file: safe.target, root: safe.root, mode: selectedMode };
   }
   async document(id, target = 'base', mode) {
-    const { file, mode: selectedMode } = await this.configTarget(id, target, mode);
-    const details = await readDocument(file, { id, target, mode: selectedMode });
+    const { file, root, mode: selectedMode } = await this.configTarget(id, target, mode);
+    const details = await readDocument(file, { id, target, mode: selectedMode, root });
     return { ...details, path: file, target, mode: selectedMode, sourceRepo: sourceRepos[id] };
   }
   assertConfigPath(file, expectedPath) {
@@ -881,15 +905,15 @@ class ServerManager {
     }
   }
   async previewSettings(id, target, mode, values, expectedPath) {
-    const { file, mode: selectedMode } = await this.configTarget(id, target, mode);
+    const { file, root, mode: selectedMode } = await this.configTarget(id, target, mode);
     this.assertConfigPath(file, expectedPath);
-    return previewConfig(file, values, { id, target, mode: selectedMode });
+    return previewConfig(file, values, { id, target, mode: selectedMode, root });
   }
   async commitSettings(id, target, mode, values, token, expectedPath) {
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) throw new Error('Review the changes before saving.');
-    const { file, mode: selectedMode } = await this.configTarget(id, target, mode);
+    const { file, root, mode: selectedMode } = await this.configTarget(id, target, mode);
     this.assertConfigPath(file, expectedPath);
-    try { await saveConfig(file, values, { id, target, mode: selectedMode, token }); }
+    try { await saveConfig(file, values, { id, target, mode: selectedMode, token, root }); }
     finally { this.invalidateConfigCache(); }
     // The file is already committed. A failed notification or reload must not
     // turn that successful write into a reported save failure.
@@ -1355,7 +1379,7 @@ class ServerManager {
       if (profile.executable === 'plutonium' && !key) throw new Error('Plutonium server key is not available. Paste it on this game\'s Overview.');
       const rotation = rotationText(profile, chosen, options.mode, options.shuffle);
       if (instance.cancelled) throw new Error('Launch cancelled.');
-      await writeRotation(path.join(gamePath, profile.rotation), rotation);
+      await writeRotation(path.join(gamePath, profile.rotation), rotation, gamePath);
       if (instance.cancelled) throw new Error('Launch cancelled.');
       const command = this.buildCommand(profile, gamePath, options.port, options.mode, key, options.lan);
       if (this.sessionLogs) {

@@ -82,7 +82,7 @@ Both Electron smokes use synthetic fixtures without a real game installation, ke
 
 ## Release
 
-The source version on `main` is recorded in [`package.json`](package.json) and [CHANGELOG.md](CHANGELOG.md). Tagged versions are built by CI and uploaded as workflow artifacts, but a Git tag or artifact is **not** a published [GitHub Release](https://github.com/smeltzzz/botland-server-manager/releases). Check the Releases page for separately published downloads or [build locally](#build-locally). Published files have SHA-256 checksums and GitHub build-provenance attestations; development continues directly on `main`.
+The source version on `main` is recorded in [`package.json`](package.json) and [CHANGELOG.md](CHANGELOG.md). Every version tag is built by CI and automatically published as a [GitHub Release](https://github.com/smeltzzz/botland-server-manager/releases) with the Windows installer, portable executable, and `SHA256SUMS.txt`. The [latest release](https://github.com/smeltzzz/botland-server-manager/releases/latest) is the recommended download; CI also retains its workflow artifact and publishes build-provenance attestations. Development continues directly on `main`.
 
 Windows builds are **unsigned**, so SmartScreen may warn when you run the installer or the portable executable. A checksum confirms that a download matches the published file, but it is not a code signature.
 

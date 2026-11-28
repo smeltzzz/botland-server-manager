@@ -6,7 +6,7 @@
 - This repo is `ServerManager/` (in this checkout under `D:\GameServers`). The app is the only way servers are set up and launched: there are no batch launchers or legacy script folders, and no code reads them. It writes configs/rotations into the _installed game folder_.
 - Setup is click-by-click: each game's Overview has a setup checklist driven by the snapshot's per-game `setup` flags (`folder`, `engine`, `plutonium`, `key`, `bots`, `config`, `maps`; `null` = not applicable), computed in `check()`.
 - Direct commits to `main`; PRs are not used (see `CONTRIBUTING.md`). CI runs on push to `main` and tags `v*`.
-- Runtime state lives in Electron `userData` under `%APPDATA%` (`settings.json`, `keys.json`, `botwarfare-sources.json`, `session-logs/`), not in the repo. Old settings in `%APPDATA%\BotLANd Server Manager` are migrated on launch (`migrateSettings` in `main.cjs`).
+- Runtime state lives in Electron `userData` under `%APPDATA%` (`settings.json`, `keys.json`, `botwarfare-sources.json`, `session-logs/`), not in the repo. Old settings in `%APPDATA%\BotLANd Server Manager` are migrated on launch by `electron/settings-migration.cjs`; staged copies are flushed and atomically published without overwriting current files.
 
 ## Commands (repo root)
 
@@ -62,7 +62,7 @@ Renderer:
 
 ## Critical invariants (do not break)
 
-- **Transactional config saves**: `previewSettings` returns a 64-char SHA-256 token; `commitSettings` requires it, rejects writes after external edits or a changed `expectedPath`, writes a byte-for-byte `.bak-*`, and preserves encoding (UTF-8/UTF-16 with BOM), BOM and line endings. Tests cover concurrent/external edits.
+- **Transactional config saves**: `previewSettings` returns a 64-char SHA-256 token; `commitSettings` requires it, rejects writes after external edits or a changed `expectedPath`, writes a byte-for-byte `.bak-*`, and preserves encoding (UTF-8/UTF-16 with BOM), BOM and line endings. Config reads are capped at 8 MiB; game-root junctions are supported, but linked child paths are rejected before config, starter-config, mode, backup or rotation access. Tests cover concurrent/external edits and linked paths.
 - **Secrets**: Plutonium keys are pasted by the user, stored via Electron `safeStorage` (Windows DPAPI) in `keys.json`, never included in snapshots/logs/IPC responses, and fail closed if encryption is unavailable. `rcon_password` and GUIDs are masked by `config.cjs`; game configs/backups still contain plaintext secrets by game requirement.
 - **Rotations**: generated on every Start and overwrite the profile's rotation file. Never hand-edit them. MW3/BO2 base configs must `exec` the generated rotation or launch preflight blocks.
 - **Process management**: only processes spawned by this app are managed. Stop = Cod4R `quit` on its console pipe first, then `taskkill /T /F` for the owned PID; other engines use `taskkill`. Orphans are reported read-only and never adopted/killed. UDP conflicts are checked via `netstat -ano -p udp` for IPv4 and IPv6; auto-restart refuses an unknown port state.
@@ -82,7 +82,7 @@ Renderer:
 
 On push to `main` and tags `v*`: `npm ci` → `npm test` → `npm run build` → packaged smoke → accessibility smoke → `npm run lint` → `npm run format:check` → `npm audit --audit-level=high` → Gitleaks full-history scan.
 
-Tag releases (`v*`) additionally require the tag to equal `v<package.json version>`, run `npm run dist:win`, verify exactly two EXEs (installer + portable), write `release/SHA256SUMS.txt`, upload provenance attestations, and upload the EXEs + checksums as a workflow artifact. CI does **not** create a GitHub Release; publishing is a separate owner decision. Builds are unsigned, so SmartScreen warnings are expected. `dist/` and `release/` are generated/gitignored; use `npm run build` for routine verification mid-work, and `dist:win` only at the end of a sweep (see below).
+Tag releases (`v*`) additionally require the tag to equal `v<package.json version>`, run `npm run dist:win`, verify exactly two EXEs (installer + portable), write `release/SHA256SUMS.txt`, upload provenance attestations, upload the EXEs + checksums as a workflow artifact, and automatically publish them as a GitHub Release (latest tag becomes the Latest release). The build job has no repository write permission or persisted checkout credential; only the artifact-only publication job receives `contents:write`. Builds are unsigned, so SmartScreen warnings are expected. `dist/` and `release/` are generated/gitignored; use `npm run build` for routine verification mid-work, and `dist:win` only at the end of a sweep (see below).
 
 ## End of every sweep (required)
 
@@ -94,7 +94,7 @@ A "sweep" is a batch of fixes/features the user asks for. When one is finished, 
 4. Commit the sweep's changes plus `package.json`/`package-lock.json` to `main` with a descriptive "Sweep N: …" message. Never commit protected data (see below).
 5. `npm run dist:win` to rebuild the installer and portable exe in `release/`.
 6. Create an annotated tag matching the version: `git tag -a v<version> -m "Release <version>"`.
-7. `git push origin main`, then `git push origin v<version>`. CI then builds the tag and uploads the exes + `SHA256SUMS.txt` as a workflow artifact (it does not publish a GitHub Release).
+7. `git push origin main`, then `git push origin v<version>`. CI then builds the tag, uploads the EXEs + `SHA256SUMS.txt` as a workflow artifact, and publishes/updates the corresponding GitHub Release with those assets.
 8. Confirm `git status -sb` shows `main...origin/main` with nothing ahead/behind, then report the version, the exe paths in `release/`, and the pushed commit/tag.
 
 ## Testing quirks

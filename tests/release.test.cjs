@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { pruneRelease } = require('../scripts/prune-release.cjs');
+const workflow = path.join(__dirname, '..', '.github', 'workflows', 'ci.yml');
 
 async function withRelease(run) {
   const root = path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Temp', 'opencode');
@@ -40,3 +41,28 @@ test('rejects unexpected release identities without deleting files', async () =>
   await assert.rejects(pruneRelease(dir, '0.2.1', 'Other App'));
   assert.deepEqual((await fs.readdir(dir)).sort(), [...keep].sort());
 }));
+
+test('tagged builds publish installer, portable app and checksums with write access isolated to publication', async () => {
+  const source = await fs.readFile(workflow, 'utf8');
+  const buildStart = source.indexOf('  windows-release:');
+  const publishStart = source.indexOf('  publish-release:');
+  assert.notEqual(buildStart, -1);
+  assert.notEqual(publishStart, -1);
+  const buildJob = source.slice(buildStart, publishStart);
+  const publishJob = source.slice(publishStart);
+  assert.match(buildJob, /if: startsWith\(github\.ref, 'refs\/tags\/v'\)/u);
+  assert.match(buildJob, /contents: read\n\s+id-token: write\n\s+attestations: write/u);
+  assert.doesNotMatch(buildJob, /contents: write/u);
+  assert.match(buildJob, /persist-credentials: false/u);
+  assert.match(buildJob, /name: botland-windows-\$\{\{ github\.ref_name \}\}/u);
+  assert.match(buildJob, /release\/SHA256SUMS\.txt/u);
+  assert.match(publishJob, /needs: windows-release/u);
+  assert.match(publishJob, /permissions:\n\s+contents: write\n/u);
+  assert.match(publishJob, /actions\/download-artifact@v7/u);
+  assert.doesNotMatch(publishJob, /npm ci|npm run dist:win/u);
+  assert.match(publishJob, /GH_TOKEN: \$\{\{ github\.token \}\}/u);
+  assert.match(publishJob, /gh release create \$tag @assets --verify-tag[^\n]*--latest/u);
+  assert.match(publishJob, /gh release upload \$tag @assets --clobber/u, 'reruns refresh the same versioned assets');
+  assert.match(publishJob, /if \(\$draft -eq 'true'\)[\s\S]*?gh release edit \$tag --draft=false/u, 'reruns publish an existing draft after uploading the assets');
+  assert.match(publishJob, /Could not inspect the existing GitHub Release/u, 'inspection errors must not be treated as an absent release');
+});

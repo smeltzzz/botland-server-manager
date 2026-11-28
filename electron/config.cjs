@@ -3,6 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { schemaFor, fieldFor } = require('./schema.cjs');
 const { withConfigLock } = require('./config-backups.cjs');
+const { assertSafeDescendant, readFileBounded } = require('./path-safety.cjs');
 
 /** @typedef {{id?: string, target?: 'base'|'mode', mode?: string, token?: string}} ConfigOptions */
 const legacyKeys = new Set(['sv_hostname', 'sv_maxclients', 'bots_manage_fill', 'bots_skill', 'bot_difficulty', 'bots_main', 'bots_play_obj', 'bots_manage_fill_mode', 'bots_team', 'scr_dom_timelimit', 'scr_dom_scorelimit']);
@@ -223,11 +224,17 @@ function inspectText(text, opts = {}) {
   const entries = [...items.values()].map(entry => ({ key: entry.key, value: isSecret(entry.key) ? '' : entry.value, hasValue: !!entry.value, masked: isSecret(entry.key), count: entry.count }));
   return { values, entries, fields: schemaFor(opts.id, opts.target || 'base', opts.mode).fields };
 }
-async function readConfig(file, opts = {}) { return parseConfig(decode(await fs.readFile(file)).text, opts); }
-async function readDocument(file, opts) { return inspectText(decode(await fs.readFile(file)).text, opts); }
+async function checkedConfigBytes(file, opts = {}) {
+  if (opts.root) await assertSafeDescendant(opts.root, file, { rejectHardLinks: true });
+  const bytes = await readFileBounded(file);
+  if (opts.root) await assertSafeDescendant(opts.root, file, { rejectHardLinks: true });
+  return bytes;
+}
+async function readConfig(file, opts = {}) { return parseConfig(decode(await checkedConfigBytes(file, opts)).text, opts); }
+async function readDocument(file, opts = {}) { return inspectText(decode(await checkedConfigBytes(file, opts)).text, opts); }
 /** @param {string} file @param {Record<string, string>} values @param {ConfigOptions} [opts] */
 async function previewConfig(file, values, opts = {}) {
-  const original = await fs.readFile(file);
+  const original = await checkedConfigBytes(file, opts);
   const decoded = decode(original);
   const text = decoded.text;
   const entries = parseEntries(text, dialectFor(opts));
@@ -247,11 +254,12 @@ async function saveConfig(file, values, opts = {}) {
   // Saves share the backup module's per-file queue, so a save and a backup
   // restore of the same config can never interleave their check-then-rename.
   return withConfigLock(file, async () => {
+    if (opts.root) await assertSafeDescendant(opts.root, file, { rejectHardLinks: true });
     const link = await fs.lstat(file);
     // Replacing a symlink or hard link by rename would silently detach it, and
     // the backups panel refuses such files; refuse consistently up front.
     if (link.isSymbolicLink() || link.nlink > 1) throw new Error(`${path.basename(file)} is a symbolic or hard link. Replace it with a regular file before editing it here.`);
-    const original = await fs.readFile(file);
+    const original = await checkedConfigBytes(file, opts);
     const decoded = decode(original);
     const patch = validateValues(values, opts, decoded.text);
     assertEncodable(patch, decoded);
@@ -265,7 +273,8 @@ async function saveConfig(file, values, opts = {}) {
       await fs.writeFile(backup, original, { flag: 'wx' });
       await fs.writeFile(temp, encode(updated, decoded), { flag: 'wx' });
       // Recheck after the awaited writes so an editor change is not silently replaced.
-      if (!(await fs.readFile(file)).equals(original)) throw new Error('Config changed since preview. Refresh and review your edits again.');
+      if (!(await checkedConfigBytes(file, opts)).equals(original)) throw new Error('Config changed since preview. Refresh and review your edits again.');
+      if (opts.root) await assertSafeDescendant(opts.root, file, { rejectHardLinks: true });
       await fs.rename(temp, file);
       replaced = true;
     } catch (error) {

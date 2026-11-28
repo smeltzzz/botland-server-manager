@@ -74,6 +74,24 @@ test('an edited ruleset is re-verified and can leave the mode list', async () =>
   });
 });
 
+test('same-size edits with a restored mtime invalidate cached mode verification', async () => {
+  await temporaryDirectory('botland-mode-same-stat-', async dir => {
+    const folder = path.join(dir, 'main', 'gamesettings');
+    await fs.mkdir(folder, { recursive: true });
+    const file = path.join(folder, 'dom.cfg');
+    await fs.writeFile(file, 'set_gametype dom\n');
+    const original = await fs.stat(file);
+    assert.deepEqual(await modeOptions(profiles.bo2, dir), [{ value: 'dom', label: 'DOM' }]);
+
+    const replacement = path.join(folder, 'replacement.cfg');
+    await fs.writeFile(replacement, 'set_gametype tdm\n');
+    await fs.utimes(replacement, original.atime, original.mtime);
+    await fs.unlink(file);
+    await fs.rename(replacement, file);
+    assert.deepEqual(await modeOptions(profiles.bo2, dir), [], 'the old DOM verdict must not hide a same-size TDM edit');
+  });
+});
+
 test('a transient read failure is not remembered as an uninstalled mode', async () => {
   await temporaryDirectory('botland-mode-transient-', async dir => {
     const folder = path.join(dir, 'main', 'gamesettings');

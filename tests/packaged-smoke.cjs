@@ -905,6 +905,28 @@ app.whenReady().then(async () => {
     assert.equal(bo1Blocked.startDisabled, true);
     assert.equal(bo1Blocked.heading, 'GETTING STARTED');
     assert.match(bo1Blocked.warning, /verified botLANd public inbound UDP firewall rule/i);
+    const keyMissing = bo1Snapshot();
+    const bo1KeyGame = keyMissing.games.find(game => game.id === 'bo1');
+    bo1KeyGame.keyStatus = 'missing';
+    bo1KeyGame.setup.key = false;
+    win.webContents.send('manager:event', { type: 'state', snapshot: keyMissing });
+    await waitFor(win, '#key-bo1');
+    const scrollBehaviors = await executeRenderer(win, `(() => {
+      const field = document.getElementById('key-bo1');
+      let observed;
+      field.scrollIntoView = options => { observed = options.behavior; };
+      const original = window.matchMedia;
+      window.matchMedia = query => ({ matches: query.includes('prefers-reduced-motion') });
+      [...document.querySelectorAll('.setup-step button')].find(button => button.textContent.trim() === 'Paste key').click();
+      window.matchMedia = original;
+      const reduced = observed;
+      window.matchMedia = query => ({ matches: false });
+      [...document.querySelectorAll('.setup-step button')].find(button => button.textContent.trim() === 'Paste key').click();
+      window.matchMedia = original;
+      return [reduced, observed];
+    })()`);
+    assert.deepEqual(scrollBehaviors, ['instant', 'smooth'], 'setup key navigation must respect reduced-motion preferences');
+    win.webContents.send('manager:event', { type: 'state', snapshot: bo1Snapshot() });
     bo1Rule = { name: 'botLANd BO1 UDP', port: 28961, state: 'lan', managed: true };
     await executeRenderer(win, "document.querySelector('.detail-back button').click()");
     await waitFor(win, '.server-card.accent-bo .setup-button');
@@ -1238,6 +1260,9 @@ async function verifyStreamedConsole(win) {
   assert.equal(overlap.messages.at(-1), next(121).message);
   assert.deepEqual(overlap.sources, ['g_log', 'manager', 'stderr', 'stdout']);
   assert.equal(overlap.focus, true, 'Streaming output must not steal console keyboard focus');
+  const openLogs = "[...document.querySelectorAll('.console-actions button')].find(button => button.textContent.trim() === 'Open logs')";
+  await executeRenderer(win, `(${openLogs}).click()`);
+  await waitForCondition(win, "document.querySelector('.console-panel [role=status]')?.textContent.includes('Could not open the session-log folder')");
   await executeRenderer(win, "[...document.querySelectorAll('.console-actions button')].find(button => button.textContent.trim() === 'Pause').click()");
   await waitFor(win, '.console-paused');
   const paused = await executeRenderer(win, "document.querySelector('.console-lines').textContent");

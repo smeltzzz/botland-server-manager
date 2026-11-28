@@ -90,6 +90,21 @@ test('a corrupt firewall journal fails closed instead of crashing or unlocking',
   assert.ok(await fs.stat(manager.firewallJournal('bo1')), 'the journal is kept for manual inspection');
 });
 
+test('base config cache invalidates same-size replacements even when mtime is restored', async t => {
+  const dir = await temporary(t);
+  const manager = new ServerManager(path.join(dir, 'settings.json'), () => {});
+  const file = path.join(dir, 'server.cfg');
+  await fs.writeFile(file, 'set sv_hostname "one"\n');
+  const original = await fs.stat(file);
+  assert.match(await manager.cachedConfigText(file, original), /one/u);
+  const replacement = path.join(dir, 'replacement.cfg');
+  await fs.writeFile(replacement, 'set sv_hostname "two"\n');
+  await fs.utimes(replacement, original.atime, original.mtime);
+  await fs.unlink(file);
+  await fs.rename(replacement, file);
+  assert.match(await manager.cachedConfigText(file, await fs.stat(file)), /two/u);
+});
+
 test('base config text is cached by path, mtime and size and invalidated on change or app writes', async t => {
   const dir = await temporary(t);
   const manager = new ServerManager(path.join(dir, 'settings.json'), () => {});

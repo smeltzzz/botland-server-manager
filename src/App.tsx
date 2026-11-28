@@ -358,6 +358,12 @@ const ConsolePanel = memo(function ConsolePanel({ game }: { game: Game }) {
     setAnnouncement(ok ? t('Visible output copied.') : t('Could not copy output to the clipboard. Try again.'));
     if (ok) window.setTimeout(() => setCopied(false), 1500);
   };
+  const openLogs = async () => {
+    try {
+      const opened = await window.manager.openLogs();
+      setAnnouncement(opened ? t('Session log folder opened.') : document.documentElement.dataset.demo === 'true' ? t('Browser preview cannot open the local session-log folder.') : t('Could not open the session-log folder. Try again.'));
+    } catch { setAnnouncement(t('Could not open the session-log folder. Try again.')); }
+  };
   return <section className="panel console-panel" role="tabpanel" id="panel-console" aria-labelledby="tab-console">
     <div className="panel-heading"><div className="panel-icon"><Terminal size={19} /></div><div><span className="section-kicker">{t('LIVE FEED')}</span><h2>{t('Server console')}</h2></div><span className="console-state"><span className={game.status === 'running' ? 'online' : (game.status === 'starting' || game.status === 'stopping' || game.status === 'restarting') ? 'attention' : ''} />{game.status === 'running' ? `PID ${game.pid}` : game.status === 'starting' ? t('STARTING') : game.status === 'stopping' ? t('STOPPING') : game.status === 'restarting' ? t('RESTARTING') : t('OFFLINE')}</span></div>
     <div className="console-window">
@@ -367,7 +373,7 @@ const ConsolePanel = memo(function ConsolePanel({ game }: { game: Game }) {
         <button className="outline-button" onClick={togglePause}>{paused ? newLines ? t('Resume ({count} new)', { count: newLines }) : t('Resume') : t('Pause')}</button>
         <button className="outline-button" onClick={jumpToLatest} disabled={!paused && !term && following}>{t('Jump to latest')}</button>
         <button className="outline-button" onClick={copyVisible} disabled={!visible.length}>{copied ? t('Copied') : t('Copy')}</button>
-        <button className="outline-button" onClick={() => { window.manager.openLogs().catch(() => {}); }}>{t('Open logs')}</button>
+        <button className="outline-button" onClick={() => { void openLogs(); }}>{t('Open logs')}</button>
       </div>
       <div className="console-lines" role="log" aria-label={t('Server output')} aria-live="off" tabIndex={0} ref={scroller} onScroll={event => { const element = event.currentTarget; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; setFollowing(follow.current); }}>
         {visible.length ? visible.map((line: LogEntry, index) => <div className={`console-line ${line.level === 'error' ? 'error' : ''}`} key={keys[index]}><time>{gameTime(line.at)}</time><span className={`console-source ${line.source || 'manager'}`}>{line.source || 'manager'}</span>{line.level === 'error' && <span className="console-level">{t('ERROR')}</span>}<span>{line.message || ' '}</span></div>)
@@ -923,13 +929,14 @@ export default function App() {
   // The green "Paste key" step. The field only exists when pasting can work, so
   // when it is missing, point at the Server key panel and say why instead of doing nothing.
   function focusKeyField(id: GameId) {
+    const behavior: ScrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
     const field = document.getElementById(`key-${id}`);
     if (field) {
-      field.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      field.scrollIntoView({ behavior, block: 'center' });
       field.focus({ preventScroll: true });
       return;
     }
-    document.getElementById(`key-panel-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    document.getElementById(`key-panel-${id}`)?.scrollIntoView({ behavior, block: 'center' });
     setNotice({ text: t('The key cannot be pasted yet. See the Server key panel for what to fix first.'), error: true, scope: id });
   }
   function setupSteps(target: Game): SetupStep[] {
@@ -990,7 +997,7 @@ export default function App() {
   }
 
   const visibleNotice = notice && (notice.scope === undefined || notice.scope === selectedId) ? notice : null;
-  if (!snapshot) return <div className="loading-screen"><Logo /><span>{t('PREPARING YOUR LOBBIES')}</span>{notice?.error ? <><p role="alert">{notice.text}</p><button className="button primary-button" onClick={() => { setNotice(null); syncSnapshot().catch(error => setNotice({ text: displayError(error), error: true })); }}>{t('Retry status check')}</button></> : <div className="loading-line" />}</div>;
+  if (!snapshot) return <div className="loading-screen"><Logo /><span role="status">{t('PREPARING YOUR LOBBIES')}</span>{notice?.error ? <><p role="alert">{notice.text}</p><button className="button primary-button" onClick={() => { setNotice(null); syncSnapshot().catch(error => setNotice({ text: displayError(error), error: true })); }}>{t('Retry status check')}</button></> : <div className="loading-line" />}</div>;
   return <div className="app-shell" data-locale={locale}>
     <ConfirmHost />
     <a className="skip-link" href="#main-content">{t('Skip to content')}</a>

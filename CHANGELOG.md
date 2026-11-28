@@ -2,6 +2,22 @@
 
 Notable changes to botLANd Server Manager are recorded here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.2.36
+
+### Security and reliability
+
+- Reject linked child paths for configuration, starter-config, mode and rotation access while continuing to support game folders selected through a junction.
+- Bound config and mode-file reads at 8 MiB, detect file replacements in verification caches, and report oversized server configs as a launch blocker.
+- Migrate legacy settings through a flushed temporary copy and exclusive atomic publication, so interruption leaves the old file intact and can be retried.
+
+### UX and accessibility
+
+- Respect reduced-motion preferences when setup navigation scrolls to a server key, announce startup status, and provide feedback when opening session logs fails.
+
+### Release pipeline
+
+- Restrict repository write permission to the artifact-only GitHub Release publication job; preserve repeat-run uploads and publish an existing draft after its assets are refreshed.
+
 ## 1.2.28
 
 ### Reliability

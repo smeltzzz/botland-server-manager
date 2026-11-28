@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -43,8 +44,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Gitleaks found a secret or could not complete the scan' }
 
   windows-release:
-    # Tag builds produce the installer, portable EXE, checksums, and
-    # provenance attestations. Publishing is a separate owner decision.
+    # Build tag artifacts and provenance without holding repository write access.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: verify
     runs-on: windows-latest
@@ -54,6 +54,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -91,3 +93,41 @@ jobs:
             release/*.exe
             release/SHA256SUMS.txt
           if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows-release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: botland-windows-${{ github.ref_name }}
+          path: release
+      - name: Publish downloads on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $assets = @(Get-ChildItem -LiteralPath release -File -Filter '*.exe' | ForEach-Object { $_.FullName })
+          $checksums = Resolve-Path -LiteralPath release/SHA256SUMS.txt -ErrorAction Stop
+          $assets += $checksums.Path
+          if ($assets.Count -ne 3) { throw 'Expected the installer, portable executable, and checksum file.' }
+          $draft = gh release view $tag --json isDraft --jq .isDraft 2>$null
+          $viewExit = $LASTEXITCODE
+          if ($viewExit -eq 0) {
+            if ($draft -notin @('true', 'false')) { throw 'Could not determine the existing release state.' }
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Could not upload release downloads.' }
+            if ($draft -eq 'true') {
+              gh release edit $tag --draft=false
+              if ($LASTEXITCODE -ne 0) { throw 'Could not publish the existing draft release.' }
+            }
+          } elseif ($viewExit -eq 1) {
+            gh release create $tag @assets --verify-tag --title "botLANd Server Manager $tag" --generate-notes --latest
+            if ($LASTEXITCODE -ne 0) { throw 'Could not create the GitHub Release.' }
+          } else {
+            throw 'Could not inspect the existing GitHub Release.'
+          }

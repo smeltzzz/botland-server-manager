@@ -1,6 +1,5 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { constants } = require('node:fs');
 const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeImage, protocol, safeStorage, screen, session, shell } = require('electron');
 const { ServerManager } = require('./manager.cjs');
 const { KeyStore } = require('./key-store.cjs');
@@ -18,6 +17,7 @@ const { artScheme, createArtworkHandler } = require('./artwork-protocol.cjs');
 const { rendererScheme, rendererEntryUrl, rendererSchemeRegistration, createRendererHandler } = require('./renderer-protocol.cjs');
 const { validatePayload } = require('./ipc-validate.cjs');
 const { readWindowState, trackWindowState } = require('./window-state.cjs');
+const { migrateSettings } = require('./settings-migration.cjs');
 
 const engineGuides = {
   cod4: 'https://iw3x.com/setup#hosting',
@@ -79,23 +79,12 @@ let stoppingForQuit = false;
 let rendererDirty = false;
 let discardConfirmed = false;
 
-async function migrateSettings() {
+async function createWindow() {
   // The product name controls Electron's userData folder. Preserve existing
   // preferences, saved keys and update metadata when upgrading from the
-  // previous capitalization of the app. Losing keys.json would force every
-  // Plutonium title to be set up again even though DPAPI can still read it.
-  const oldRoot = path.join(app.getPath('appData'), 'BotLANd Server Manager');
-  const newRoot = app.getPath('userData');
-  if (oldRoot.toLowerCase() === newRoot.toLowerCase()) return;
-  await fs.mkdir(newRoot, { recursive: true });
-  for (const name of ['settings.json', 'keys.json', 'botwarfare-sources.json']) {
-    try { await fs.copyFile(path.join(oldRoot, name), path.join(newRoot, name), constants.COPYFILE_EXCL); }
-    catch (error) { if (!['ENOENT', 'EEXIST'].includes(error.code)) throw error; }
-  }
-}
-
-async function createWindow() {
-  await migrateSettings();
+  // previous capitalization of the app. Publication is atomic so an interrupted
+  // copy can be retried without replacing the intact source file.
+  await migrateSettings(path.join(app.getPath('appData'), 'BotLANd Server Manager'), app.getPath('userData'));
   const modSource = new BotWarfareSource({ userData: app.getPath('userData') });
   const modInstaller = new BotWarfareInstaller({ source: modSource, localAppData: process.env.LOCALAPPDATA,
     isRunning: id => manager?.instances.get(id) || false });
