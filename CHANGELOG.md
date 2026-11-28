@@ -2,6 +2,12 @@
 
 Notable changes to botLANd Server Manager are recorded here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.2.38
+
+### Verification
+
+- Wait for renderer media styles to settle before packaged-smoke assertions for reduced-motion, increased-contrast and forced-colors emulation.
+
 ## 1.2.37
 
 ### Verification

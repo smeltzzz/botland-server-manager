@@ -366,7 +366,9 @@ app.whenReady().then(async () => {
     // a .01ms infinite animation. Emulation touches this synthetic page only.
     win.webContents.debugger.attach('1.3');
     try {
+      const settleMediaStyles = () => executeRenderer(win, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      await settleMediaStyles();
       const motion = await executeRenderer(win, `(() => {
         const icon = document.createElement('span'); icon.className = 'busy-spin'; document.body.append(icon);
         const style = getComputedStyle(icon);
@@ -377,6 +379,7 @@ app.whenReady().then(async () => {
       assert.equal(motion.iterations, '1');
       assert.ok(parseFloat(motion.duration) <= 0.00001);
       await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'more' }] });
+      await settleMediaStyles();
       const contrast = await executeRenderer(win, `({
         active: matchMedia('(prefers-contrast: more)').matches,
         panelBorder: getComputedStyle(document.querySelector('.panel')).borderTopColor,
@@ -384,6 +387,7 @@ app.whenReady().then(async () => {
       assert.equal(contrast.active, true);
       assert.equal(contrast.panelBorder, 'rgb(143, 140, 130)', 'increased contrast must strengthen low-visibility panel boundaries');
       await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+      await settleMediaStyles();
       const forcedColors = await executeRenderer(win, `({ active: matchMedia('(forced-colors: active)').matches,
         toggle: getComputedStyle(document.querySelector('.toggle')).forcedColorAdjust })`);
       assert.equal(forcedColors.active, true);
