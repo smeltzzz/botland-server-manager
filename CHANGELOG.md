@@ -2,6 +2,12 @@
 
 Notable changes to botLANd Server Manager are recorded here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.2.39
+
+### Verification
+
+- Replace a flaky DevTools computed-color check for `prefers-contrast` with a stable stylesheet invariant; keep runtime emulation coverage for the preference itself.
+
 ## 1.2.38
 
 ### Verification

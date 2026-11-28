@@ -42,5 +42,6 @@ test('permission handlers deny everything, including Electron 45 display-capture
 test('styles honour increased contrast and keep focus clear of the sticky top bar', () => {
   const css = read('src/styles.css');
   assert.match(css, /@media \(prefers-contrast: more\)/u);
+  assert.match(css, /@media \(prefers-contrast: more\)[\s\S]*?\.panel,[^{}]*\{border-color:#8f8c82\}/u);
   assert.match(css, /html\{scroll-padding-top:\d+px/u);
 });
