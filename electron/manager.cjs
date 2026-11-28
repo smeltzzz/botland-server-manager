@@ -1255,6 +1255,7 @@ class ServerManager {
     if (state.attempts > this.restartDelays.length) {
       state.cutOff = true;
       this.addLog(id, 'Automatic restart stopped after repeated crashes. Start manually to clear the cutoff.', 'error');
+      this.notify({ type: 'attention', id, reason: 'restart-stopped' });
       return false;
     }
     const delay = this.restartDelays[state.attempts - 1];
@@ -1419,6 +1420,7 @@ class ServerManager {
         const managed = this.instances.get(id) === instance;
         // Log the exit before any restart scheduling so the console reads in order.
         if (spawned) this.addLog(id, wasStopping ? 'Server stopped.' : `Server exited (code ${code ?? 'unknown'}${signal ? `, ${signal}` : ''}).`, wasStopping || code === 0 ? 'info' : 'error');
+        if (spawned && !wasStopping) this.notify({ type: 'attention', id, reason: 'exited' });
         const restarting = managed && !wasStopping && spawned && Number.isInteger(child.pid) && child.pid > 0 && this.scheduleRestart(id, instance);
         // Register session cleanup before releasing the slot, so an immediate
         // Start waits for the previous session log to close.

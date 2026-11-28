@@ -37,6 +37,11 @@ function createArtworkHandler({ getManager, cache }) {
       'cache-control': 'no-cache',
       etag: entry.etag,
       'x-content-type-options': 'nosniff',
+      // The page is app://botland and this is botland-art://, so the image is
+      // cross-origin by design; state that explicitly instead of relying on the
+      // header being absent.
+      'cross-origin-resource-policy': 'cross-origin',
+      'referrer-policy': 'no-referrer',
     };
     if (request.headers.get('if-none-match') === entry.etag) return new Response(null, { status: 304, headers });
     return new Response(request.method === 'HEAD' ? null : entry.body, { status: 200, headers });

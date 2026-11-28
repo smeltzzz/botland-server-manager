@@ -59,7 +59,10 @@ export interface ConfigDocument { path: string; target: ConfigTarget; mode: stri
 export interface ConfigPreview { token: string; changed: boolean; changes: { key: string; label: string; before: string; after: string; duplicates: number }[] }
 export type FirewallState = 'missing' | 'lan' | 'any' | 'drift' | 'unknown';
 export interface FirewallStatus { name: string; port: number; state: FirewallState; /** Strict botLANd owner and description markers were verified. */ managed?: boolean; /** The rule may be from the old launcher scripts; Apply checks its complete fingerprint. */ legacy?: boolean }
-export type ManagerEvent = { type: 'state'; snapshot: Snapshot } | { type: 'log'; id: GameId; entry: LogEntry };
+export type ManagerEvent = { type: 'state'; snapshot: Snapshot } | { type: 'log'; id: GameId; entry: LogEntry }
+  // Main-process only: the renderer does not need to act on it, but it keeps
+  // the event union honest.
+  | { type: 'attention'; id: GameId; reason: 'exited' | 'restart-stopped' };
 export interface ManagerApi {
   snapshot(): Promise<Snapshot>;
   copyDiagnostics(): Promise<boolean>;

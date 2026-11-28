@@ -250,6 +250,44 @@ test('Bot Warfare recovery errors stop both manual and automatic launches before
   assert.equal(manager.restartState('cod4').cutOff, true);
 });
 
+test('an unexpected exit asks for attention, a user Stop does not, and a restart cutoff does', async t => {
+  const dir = await temporary(t);
+  const events = [];
+  const manager = new ServerManager(path.join(dir, 'settings.json'), event => events.push(event));
+  readyToStart(manager, dir);
+  await fs.mkdir(path.join(dir, 'main'));
+  const child = fakeChild(4321);
+  spawnImpl = () => { queueMicrotask(() => child.emit('spawn')); return child; };
+  try {
+    await manager.start('cod4');
+    child.exitCode = 1;
+    child.emit('close', 1, null);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(events.some(event => event.type === 'attention' && event.id === 'cod4' && event.reason === 'exited'),
+      `an unexpected exit must raise attention: ${JSON.stringify(events)}`);
+    const attention = () => events.filter(event => event.type === 'attention').length;
+    const beforeStop = attention();
+
+    // A Stop sets the instance to stopping before the process closes.
+    const second = fakeChild(4322);
+    spawnImpl = () => { queueMicrotask(() => second.emit('spawn')); return second; };
+    await manager.start('cod4');
+    manager.instances.get('cod4').status = 'stopping';
+    second.exitCode = 0;
+    second.emit('close', 0, null);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attention(), beforeStop, 'a user-initiated stop must not flash the taskbar');
+
+    // Exhausting the retry budget is also an attention-worthy state.
+    manager.data.games.cod4 = { ...manager.data.games.cod4, autoRestart: true };
+    manager.restartDelays = [];
+    const instance = { status: 'running', child: null, startedAt: new Date().toISOString(), activePort: 28960 };
+    manager.instances.set('cod4', instance);
+    assert.equal(manager.scheduleRestart('cod4', instance), false);
+    assert.ok(events.some(event => event.type === 'attention' && event.reason === 'restart-stopped'));
+  } finally { spawnImpl = () => { throw new Error('Unexpected spawn'); }; }
+});
+
 test('BO1 Start and firewall removal reserve the rule before their first await; firewall actions serialize', async t => {
   const dir = await temporary(t);
   const manager = managerAt(dir);

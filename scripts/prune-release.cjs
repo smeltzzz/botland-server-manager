@@ -31,6 +31,10 @@ async function pruneRelease(releaseDir, version, productName) {
     await fs.unlink(path.join(releaseDir, entry.name));
     removed.push(entry.name);
   }
+  // A checksum file from an earlier build names EXEs that no longer exist. CI
+  // writes a fresh one for tag releases; a stale local copy would only mislead.
+  const checksums = path.join(releaseDir, 'SHA256SUMS.txt');
+  if (await fs.stat(checksums).then(entry => entry.isFile(), () => false)) await fs.unlink(checksums);
   return removed;
 }
 

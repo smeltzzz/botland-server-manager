@@ -83,6 +83,34 @@ test('renderer handler serves built bytes with exact MIME, nosniff and HEAD meta
   assert.equal(await (await handler(request('app://botland/'))).text(), '<!doctype html><title>Synthetic renderer</title>');
 });
 
+test('the document response carries an authoritative CSP plus referrer and permissions policy', async t => {
+  const { handler } = await fixture(t);
+  const document = await handler(request('app://botland/index.html'));
+  const policy = document.headers.get('content-security-policy');
+  assert.ok(policy, 'the app document must carry a CSP header, not only a meta tag');
+  for (const directive of ["default-src 'self'", "script-src 'self'", "style-src 'self'", "object-src 'none'",
+    "base-uri 'self'", "form-action 'none'", "frame-ancestors 'none'", 'img-src \'self\' botland-art:']) {
+    assert.ok(policy.includes(directive), `CSP is missing ${directive}: ${policy}`);
+  }
+  for (const forbidden of ["'unsafe-inline'", "'unsafe-eval'", 'data:', 'http:', 'https:']) {
+    assert.ok(!policy.includes(forbidden), `CSP must not allow ${forbidden}: ${policy}`);
+  }
+  assert.equal(document.headers.get('referrer-policy'), 'no-referrer');
+  assert.match(document.headers.get('permissions-policy'), /camera=\(\), microphone=\(\)/);
+
+  // Assets inherit the document policy; repeating it is not required.
+  const script = await handler(request('app://botland/assets/index-test.js'));
+  assert.equal(script.headers.get('content-security-policy'), null);
+  assert.equal(script.headers.get('referrer-policy'), 'no-referrer');
+
+  // Errors are still safe, non-leaking responses with the same baseline headers.
+  const missing = await handler(request('app://botland/assets/does-not-exist.js'));
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(missing.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(missing.headers.get('content-security-policy'), null);
+});
+
 test('renderer handler returns bounded, non-leaking errors and never falls back for unknown resources', async t => {
   const { root, handler } = await fixture(t);
   await fs.writeFile(path.join(root, 'package.json'), 'not a built resource');

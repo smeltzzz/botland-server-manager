@@ -110,12 +110,20 @@ async function readBuiltFile(file, size) {
   if (bytes !== size) throw new Error('Renderer asset changed during read.');
   return Buffer.concat(chunks, bytes);
 }
+// The built page also carries this policy in a <meta> tag. Sending it as a
+// header makes it authoritative before the document is parsed and adds the two
+// directives a meta tag cannot express (frame-ancestors, sandbox-adjacent).
+const documentPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' botland-art:; "
+  + "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
+const permissionsPolicy = 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), midi=(), payment=(), display-capture=()';
 function response(request, status, body, extra = {}) {
   return new Response(request.method === 'HEAD' ? null : body, { status, headers: {
     'content-type': 'text/plain; charset=utf-8',
     'x-content-type-options': 'nosniff',
     'cache-control': 'no-cache',
     'cross-origin-resource-policy': 'same-origin',
+    'referrer-policy': 'no-referrer',
+    'permissions-policy': permissionsPolicy,
     ...extra,
   } });
 }
@@ -143,6 +151,9 @@ function createRendererHandler({ root = path.join(__dirname, '..', 'dist') } = {
       if (real !== entry.real || !inside(realRoot, real) || !stat.isFile() || stat.isSymbolicLink()
         || stat.size > MAX_FILE_BYTES || stat.size !== entry.size) return response(request, 404, 'Not found');
       const headers = { 'content-type': MIME[path.extname(relative).toLowerCase()], 'content-length': String(stat.size) };
+      // The document gets the authoritative policy; assets inherit it from the
+      // document and only need their MIME type and length here.
+      if (relative === 'index.html') headers['content-security-policy'] = documentPolicy;
       if (request.method === 'HEAD') return response(request, 200, null, headers);
       const body = await readBuiltFile(entry.file, stat.size);
       return response(request, 200, body, headers);

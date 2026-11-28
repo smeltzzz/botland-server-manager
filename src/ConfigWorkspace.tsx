@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronDown, CircleHelp, ExternalLink, FileText, History, Info, LockKeyhole, Save, Search, ShieldCheck, SlidersHorizontal, Trash2, TriangleAlert, X } from 'lucide-react';
 import type { ConfigBackup, ConfigDocument, ConfigField, ConfigPreview, ConfigTarget, Game, MapData } from './types';
 import './config.css';
+import { confirmAction } from './confirm';
 import { t, tp, translateOptional, localeTag } from './i18n';
 
 function fieldLabel(field: ConfigField) { return translateOptional(`schema.field.${field.sourceKey}`) || field.label; }
@@ -255,9 +256,9 @@ export default function ConfigWorkspace({ game, maps, refreshRevision, onDirtyCh
     const field = mainRef.current?.querySelector<HTMLInputElement | HTMLSelectElement>('[data-config-key][aria-invalid="true"]');
     if (field) revealFocus(field);
   }, [validationAttempt]);
-  function canSwitch() {
+  async function canSwitch() {
     if (busy || pending || restoreReview || working.current) return false;
-    if (changeCount && !window.confirm(t('Discard unsaved configuration changes?'))) return false;
+    if (changeCount && !await confirmAction(t('Discard unsaved configuration changes?'), { danger: true, confirmLabel: t('Discard') })) return false;
     if (changeCount) setDraft(document?.values || {});
     return true;
   }
@@ -350,7 +351,7 @@ export default function ConfigWorkspace({ game, maps, refreshRevision, onDirtyCh
   }
   async function restoreBackup() {
     if (!game.installed || !activeRestore || busy || working.current) return;
-    if (changeCount && !window.confirm(t('Restoring this backup will discard your unsaved configuration edits. Continue?'))) return;
+    if (changeCount && !await confirmAction(t('Restoring this backup will discard your unsaved configuration edits. Continue?'), { danger: true, confirmLabel: t('Restore backup') })) return;
     working.current = true;
     const request = requestId.current;
     const { id, token } = activeRestore;
@@ -383,7 +384,7 @@ export default function ConfigWorkspace({ game, maps, refreshRevision, onDirtyCh
   async function pruneBackups() {
     if (!selectedBackups.length || busy || pending || restoreReview || working.current || backupLoading || backupError || backupScope !== contextKey) return;
     const ids = reconcileBackupSelection(selectedBackups, visibleBackups);
-    if (!ids.length || !window.confirm(tp('Permanently delete {count} selected configuration backup? This cannot be undone.', 'Permanently delete {count} selected configuration backups? This cannot be undone.', ids.length))) return;
+    if (!ids.length || !await confirmAction(tp('Permanently delete {count} selected configuration backup? This cannot be undone.', 'Permanently delete {count} selected configuration backups? This cannot be undone.', ids.length), { danger: true, confirmLabel: t('Delete backups') })) return;
     working.current = true;
     const request = requestId.current;
     setOperation('prune'); setNotice(null);
@@ -423,7 +424,7 @@ export default function ConfigWorkspace({ game, maps, refreshRevision, onDirtyCh
     dialogExit.current = 'trigger';
     setPending(null); setRestoreReview(null);
   }
-  function showModeBackups() {
+  async function showModeBackups() {
     if (busy || pending || restoreReview || working.current) return;
     const name = recoveryMode.trim();
     if (!/^[a-z0-9_]+$/i.test(name)) {
@@ -431,7 +432,7 @@ export default function ConfigWorkspace({ game, maps, refreshRevision, onDirtyCh
       window.requestAnimationFrame(() => revealFocus(recoveryInputRef.current));
       return;
     }
-    if (!canSwitch()) return;
+    if (!await canSwitch()) return;
     setRecoveryError(null);
     // This is an editor/recovery target only. Never save it as a launch mode or
     // add it to the discovered playable-mode list used by Maps & modes.
@@ -455,9 +456,9 @@ export default function ConfigWorkspace({ game, maps, refreshRevision, onDirtyCh
       <p className="panel-description">{t('Game-specific controls built around this title’s settings. Review edits before saving; existing files are backed up before they are replaced.')}</p>
       {supportsModeFile && <>
         <div className="config-targets" role="group" aria-label={t('Configuration file')}>
-          <button className={target === 'base' ? 'active' : ''} aria-pressed={target === 'base'} disabled={busy || !!pending || !!activeRestore} onClick={() => { if (target !== 'base' && canSwitch()) setTarget('base'); }}>{t('Server & bots')}</button>
-          <button className={target === 'mode' ? 'active' : ''} aria-pressed={target === 'mode'} disabled={busy || !!pending || !!activeRestore} onClick={() => { if (target !== 'mode' && canSwitch()) setTarget('mode'); }}>{t('Mode rules')}</button>
-          {target === 'mode' && <label><span>{t('RULESET')}</span><select value={mode} disabled={busy || !!pending || !!activeRestore} onChange={event => { if (event.target.value !== mode && canSwitch()) setMode(event.target.value); }}>
+          <button className={target === 'base' ? 'active' : ''} aria-pressed={target === 'base'} disabled={busy || !!pending || !!activeRestore} onClick={() => { if (target !== 'base') void canSwitch().then(ok => { if (ok) setTarget('base'); }); }}>{t('Server & bots')}</button>
+          <button className={target === 'mode' ? 'active' : ''} aria-pressed={target === 'mode'} disabled={busy || !!pending || !!activeRestore} onClick={() => { if (target !== 'mode') void canSwitch().then(ok => { if (ok) setTarget('mode'); }); }}>{t('Mode rules')}</button>
+          {target === 'mode' && <label><span>{t('RULESET')}</span><select value={mode} disabled={busy || !!pending || !!activeRestore} onChange={event => { const next = event.target.value; if (next === mode) return; const select = event.currentTarget; void canSwitch().then(ok => { if (ok) setMode(next); else select.value = mode; }); }}>
             {!maps?.modes.some(item => item.value === mode) && <option value={mode}>{maps ? t('{mode} (unavailable; recovery only)', { mode }) : mode}</option>}
             {maps?.modes.map(item => <option value={item.value} key={item.value}>{item.label}</option>)}
           </select><ChevronDown size={14} /></label>}

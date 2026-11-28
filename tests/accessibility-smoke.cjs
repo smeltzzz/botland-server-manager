@@ -183,6 +183,7 @@ app.whenReady().then(async () => {
     await verifyAuditSelfCheck(win, axeSource);
     await audit(win, 'Dashboard (all six installed)', axeSource, {});
     await responsive(win, 'Dashboard');
+    await verifyConfirmDialog(win, axeSource);
     await capture(win, 'dashboard-demo.png');
     for (const game of snapshot.games) {
       await openGame(win, game);
@@ -273,6 +274,32 @@ app.whenReady().then(async () => {
   app.quit();
 }).catch(error => { console.error(error); app.exit(1); });
 
+// The in-app confirmation dialog replaces window.confirm. Audit it, cancel it
+// with Escape like a keyboard user, and prove focus returns to the trigger.
+async function verifyConfirmDialog(win, axeSource) {
+  // Focus first: a real mouse or keyboard activation focuses the button, while a
+  // programmatic .click() alone would leave focus on the document body.
+  await executeRenderer(win, "(() => { const button = document.querySelector('.root-button[data-engine=cod4]'); button.focus(); button.click(); })()");
+  await waitFor(win, '.confirm-dialog[open]');
+  const page = {};
+  await audit(win, 'Confirmation dialog', axeSource, page);
+  await responsive(win, 'Confirmation dialog', { full: false });
+  const focus = await executeRenderer(win, `({
+    inside: document.querySelector('.confirm-dialog').contains(document.activeElement),
+    modal: document.querySelector('.confirm-dialog').matches(':modal'),
+    text: document.querySelector('.confirm-dialog .outline-button').textContent,
+    name: document.querySelector('.confirm-dialog').getAttribute('aria-labelledby'),
+  })`);
+  assert.equal(focus.inside, true, 'opening a confirmation moves focus into the dialog');
+  assert.equal(focus.modal, true, 'the confirmation must be a real modal dialog, not a styled div');
+  assert.ok(focus.text.length > 0 && focus.name, 'the dialog and its cancel control have accessible names');
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await waitForCondition(win, "!document.querySelector('.confirm-dialog')");
+  const restored = await executeRenderer(win, "({ engine: document.activeElement?.dataset?.engine, dialogs: document.querySelectorAll('.confirm-dialog').length })");
+  assert.equal(restored.engine, 'cod4', 'Escape cancels and returns focus to the button that asked');
+  assert.equal(restored.dialogs, 0);
+}
 async function verifyConfigurationStates(win, fixtures, game, axeSource) {
   const page = { game, tab: 'configuration' };
   await changeControl(win, '[data-config-key="sv_hostname"]', 'Synthetic reviewed server');

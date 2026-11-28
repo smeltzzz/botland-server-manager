@@ -160,6 +160,7 @@ async function ipcFixture(options = {}) {
     './artwork-protocol.cjs': { artScheme: 'botland-art', createArtworkHandler: () => () => new Response('', { status: 404 }) },
     './renderer-protocol.cjs': require('../electron/renderer-protocol.cjs'),
     './ipc-validate.cjs': require('../electron/ipc-validate.cjs'),
+    './window-state.cjs': require('../electron/window-state.cjs'),
     './profiles.cjs': { profileFor },
     './schema.cjs': { sourceRepos: {} },
   };

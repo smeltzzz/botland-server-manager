@@ -28,6 +28,7 @@
 - `npm run format` has no file glob and fails (`prettier --write` exits 2). Use `npm run format -- <paths>` or `npx prettier --write <paths>`. Source is intentionally not globally Prettier-formatted; do not reformat the repo.
 - Smoke tests need `npm run build` first:
   - `node_modules\.bin\electron.cmd tests\packaged-smoke.cjs` — synthetic data, read-only IPC, never loads a real install.
+  - `npm run test:accessibility` — axe-based accessibility smoke (runs in CI; `npm run capture:demo` adds screenshots).
   - `node_modules\.bin\electron.cmd tests\visual.cjs` — optional; uses real local setup data. Screenshots only with `BOTLAND_VISUAL_SCREENSHOTS=1`.
 
 ## Architecture
@@ -49,15 +50,15 @@ Other main-process modules, grouped by feature:
 - Bot Warfare: `botwarfare-source.cjs` → `botwarfare-download.cjs` → `botwarfare-recipes.cjs` → `botwarfare-install.cjs`, plus `mod-archive.cjs`. Explicit, upstream-only, SHA-256/inspection-checked, journaled installs. Install/Update/Reinstall always overwrite every managed file with the latest version; there is deliberately no version history, snapshot or Restore (leftover `.botland-versions-*` folders from old releases are deleted). Keep the transaction journal: it only rolls back an interrupted install, it does not retain old versions.
 - Plutonium: `plutonium-update.cjs` downloads the pinned official updater from `cdn.plutonium.pw` and runs `plutonium.exe -update-only` (visible window, no pipes — it hangs otherwise). It runs before a Plutonium launch at most every 6 h, is skipped while another Plutonium server or the Plutonium launcher is open, closes only the launcher process it spawned, and only blocks a launch when Plutonium is not installed.
 - CoD4/MW2 engines: the **bottom-left sidebar** (not game Overviews) exposes `engine-update.cjs`'s **explicit-only** CoD4R DedRun binary installation (pinned official IW3x bytes, not client/fast files) and IW4x updating via a pinned official launcher ZIP run with `--skip-launch --no-self-update --no-shortcuts --no-connect-protocol`. Do not update either on Start. The external IW4x launcher can change additional client files outside botLANd's control; if it fails or is interrupted after starting, retain its journal and block future Start for manual inspection rather than rolling back only some files. Never bundle engine binaries or commit `.botland-engine-stage-*` recovery folders.
-- Config/runtime: `config-backups.cjs`, `session-logs.cjs` + `log-tail.cjs`, `connect-address.cjs`, `orphan-detect.cjs`, `diagnostics.cjs`, `key-store.cjs`, `firewall-rule.cjs`.
+- Config/runtime: `config-backups.cjs`, `session-logs.cjs` + `log-tail.cjs`, `connect-address.cjs`, `orphan-detect.cjs`, `diagnostics.cjs`, `key-store.cjs`, `firewall-rule.cjs`, `window-state.cjs`.
 
 Renderer:
 
-- `src/App.tsx` is the main UI; `src/ConfigWorkspace.tsx` is the configuration editor.
+- `src/App.tsx` is the main UI; `src/ConfigWorkspace.tsx` is the configuration editor; `src/confirm.tsx` owns the in-app confirmation dialog.
 - State is snapshot-driven: call `window.manager`, then rely on `manager:event` state broadcasts (`App.tsx` subscribes via `window.manager.subscribe`).
 - `src/demo.ts` implements `ManagerApi` for the browser preview; `src/main.tsx` only loads it when `window.manager` is absent and `import.meta.env.DEV`.
 
-**Adding IPC**: add the preload method, a `case` in `main.cjs`'s `manager:action` switch, and the `ManagerApi` signature in `src/types.ts`. Main also validates the sender window/frame; keep payload validation in the switch. Events use `manager:event` + `subscribe`.
+**Adding IPC**: add the preload method, a `case` in `main.cjs`'s `manager:action` switch, and the `ManagerApi` signature in `src/types.ts`. Main also validates the sender window/frame; payload validation goes through `validatePayload` (`electron/ipc-validate.cjs`) plus checks in the switch. Also implement the method in `src/demo.ts` (it implements `ManagerApi`, so `npm run build` fails otherwise); `tests/demo-parity.test.cjs` checks that the browser preview behaves like the real app. Events use `manager:event` + `subscribe`.
 
 ## Critical invariants (do not break)
 
@@ -65,6 +66,8 @@ Renderer:
 - **Secrets**: Plutonium keys are pasted by the user, stored via Electron `safeStorage` (Windows DPAPI) in `keys.json`, never included in snapshots/logs/IPC responses, and fail closed if encryption is unavailable. `rcon_password` and GUIDs are masked by `config.cjs`; game configs/backups still contain plaintext secrets by game requirement.
 - **Rotations**: generated on every Start and overwrite the profile's rotation file. Never hand-edit them. MW3/BO2 base configs must `exec` the generated rotation or launch preflight blocks.
 - **Process management**: only processes spawned by this app are managed. Stop = Cod4R `quit` on its console pipe first, then `taskkill /T /F` for the owned PID; other engines use `taskkill`. Orphans are reported read-only and never adopted/killed. UDP conflicts are checked via `netstat -ano -p udp` for IPv4 and IPv6; auto-restart refuses an unknown port state.
+- **Destructive prompts are in-app**: every confirmation goes through `confirmAction()` (`src/confirm.tsx`), a promise-based `<dialog>` that keeps the renderer responsive, is localized, and returns focus to its trigger. Never reintroduce blocking `window.confirm`/`alert`, and keep `tests/packaged-smoke.cjs` answering the dialog rather than stubbing it.
+- **Window bounds are a preference**: `window-state.cjs` clamps a saved rectangle to a connected work area and ignores corrupt files; it must never be able to open the window off-screen or fail the launch.
 - **A running server owns its launch folder**: the game folder cannot be re-pointed while a server is `running` or `restarting`, and an automatic restart that lands during a folder change, firewall elevation or installer action waits for it to finish instead of being dropped. Interactive Cancel reports when preparation cannot be interrupted yet; quitting still waits for the full cleanup.
 - **Bot Warfare Stable installs are pin-or-refuse**: `botwarfare-source.cjs` reports `verified` per source; `botwarfare-install.cjs` refuses a Stable archive without a digest pinned in this build (a newer upstream tag is announced but needs a botLANd release). The explicit development channel stays unverified and is documented as such in `SECURITY.md`.
 - **Artwork is served, not embedded**: steam/custom images are resolved by `electron/artwork.cjs` and sent over the `botland-art://` scheme (`electron/artwork-protocol.cjs`, LRU + ETag cache in `electron/artwork-cache.cjs`). The URL only carries a known game id and `cover|hero|logo`; no URL text becomes a path, the scheme has no fetch/CORS privileges, and the renderer must not reintroduce base64 image payloads over IPC.

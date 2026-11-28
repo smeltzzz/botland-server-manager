@@ -1,7 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
-const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeImage, protocol, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeImage, protocol, safeStorage, screen, session, shell } = require('electron');
 const { ServerManager } = require('./manager.cjs');
 const { KeyStore } = require('./key-store.cjs');
 const { BotWarfareSource } = require('./botwarfare-source.cjs');
@@ -17,6 +17,7 @@ const { ArtworkCache } = require('./artwork-cache.cjs');
 const { artScheme, createArtworkHandler } = require('./artwork-protocol.cjs');
 const { rendererScheme, rendererEntryUrl, rendererSchemeRegistration, createRendererHandler } = require('./renderer-protocol.cjs');
 const { validatePayload } = require('./ipc-validate.cjs');
+const { readWindowState, trackWindowState } = require('./window-state.cjs');
 
 const engineGuides = {
   cod4: 'https://iw3x.com/setup#hosting',
@@ -26,6 +27,12 @@ const engineGuides = {
   mw3: 'https://plutonium.pw/docs/server/iw5/setting-up-a-server/',
   bo2: 'https://plutonium.pw/docs/server/t6/setting-up-a-server/',
 };
+
+// Sandbox every renderer by default, even one created without explicit
+// webPreferences. The preload only needs contextBridge/ipcRenderer, so this
+// costs nothing and covers future windows and webContents. Guarded so a
+// partial Electron double in tests still exercises the rest of the file.
+if (typeof app.enableSandbox === 'function') app.enableSandbox();
 
 // Serve the built renderer from a real origin instead of file://. This is what
 // lets the packaged build disable `grantFileProtocolExtraPrivileges`, and it
@@ -96,6 +103,9 @@ async function createWindow() {
     // Server output can arrive while the renderer is reloading or gone; sending to a
     // disposed frame throws and must not crash the main process or end a stream handler.
     try { if (window && !window.isDestroyed()) window.webContents.send('manager:event', data); } catch { /* Renderer unavailable. */ }
+    // A server that dies (or gives up restarting) while the app is in the
+    // background should still get the user's attention.
+    if (data?.type === 'attention') requestAttention();
   }, { keyStore: new KeyStore(path.join(app.getPath('userData'), 'keys.json'), safeStorage),
     modSource, modInstaller, sessionLogs: new SessionLogs({ userData: app.getPath('userData') }),
     plutonium: new PlutoniumUpdater({ userData: app.getPath('userData') }),
@@ -111,13 +121,20 @@ async function createWindow() {
     } }) });
   const recoveredSettings = await manager.initialize();
   await manager.rescanInstallations();
+  const stateFile = path.join(app.getPath('userData'), 'window-state.json');
+  const restored = readWindowState(stateFile, typeof screen?.getAllDisplays === 'function' ? screen.getAllDisplays() : []);
   window = new BrowserWindow({
-    width: 1380, height: 860, minWidth: 640, minHeight: 600,
+    ...(restored.x === undefined ? { width: restored.width, height: restored.height } : { x: restored.x, y: restored.y, width: restored.width, height: restored.height }),
+    minWidth: 640, minHeight: 600,
     backgroundColor: '#1B1A19', autoHideMenuBar: true, show: false,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
+  if (restored.maximized) window.maximize();
+  trackWindowState(window, stateFile);
   window.once('ready-to-show', () => window.show());
+  // A taskbar flash asks for attention; a focused window does not need it.
+  window.on('focus', () => { try { window.flashFrame(false); } catch { /* Frames may be unavailable. */ } });
   window.on('close', event => {
     if (quitAfterStop) return;
     if (stoppingForQuit || quitPromptOpen) { event.preventDefault(); return; }
@@ -207,6 +224,14 @@ function focusWindow() {
   window.focus();
 }
 
+// Flash the taskbar button (Windows) when a managed server needs attention and
+// the window is not focused. A focused window is already showing the change.
+function requestAttention() {
+  if (!window || window.isDestroyed()) return;
+  if (typeof window.isFocused === 'function' && window.isFocused()) return;
+  try { window.flashFrame?.(true); } catch { /* A frame flash is best effort. */ }
+}
+
 // A second copy would manage the same servers and overwrite the same rotation
 // files, so hand off to the running instance instead.
 const primaryInstance = app.requestSingleInstanceLock();
@@ -217,6 +242,11 @@ if (primaryInstance) app.whenReady().then(() => {
   // The UI needs no camera, microphone, notifications or similar web permissions.
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
+  // HID, serial and USB device access never has a reason to exist here.
+  session.defaultSession.setDevicePermissionHandler?.(() => false);
+  // Nothing in the UI offers a download; refuse one rather than letting a
+  // dropped link or future markup write files outside the app's own paths.
+  session.defaultSession.on?.('will-download', event => event.preventDefault());
   ipcMain.handle('manager:action', async (_event, action, payload = {}) => {
     if (!manager) throw new Error('Server manager is not ready.');
     if (!window || _event.sender !== window.webContents || _event.senderFrame !== window.webContents.mainFrame) throw new Error('Invalid window.');
@@ -273,7 +303,11 @@ if (primaryInstance) app.whenReady().then(() => {
       case 'firewallStatus': return manager.firewallStatus(id);
       case 'firewallApply': return manager.firewallApply(id);
       case 'firewallRemove': return manager.firewallRemove(id);
-      case 'openDocs': return shell.openExternal(sourceRepos[profileFor(id).id]);
+      case 'openDocs': {
+        const url = sourceRepos[profileFor(id).id];
+        if (typeof url !== 'string' || !url.startsWith('https://')) throw new Error('No documentation link is available for this game.');
+        return shell.openExternal(url);
+      }
       case 'chooseArtwork': return manager.chooseArtwork(id, payload.kind, window, dialog);
       case 'resetArtwork': return manager.resetArtwork(id, payload.kind);
       case 'openDocument': {

@@ -81,7 +81,40 @@ function bo2Gametype(text) {
   }
   return gametype;
 }
-async function modeOptions(profile, gamePath) {
+// Mode rulesets are read-only for botLANd and can be large: a stock IW5 install
+// ships roughly 2 MB of .dsr files. The preflight runs on every snapshot, so
+// verification is cached by path + size + mtime and re-read only after an edit.
+// A read failure is never cached, and a cache hit still requires a fresh stat.
+const modeCache = new Map();
+const MODE_CACHE_LIMIT = 256;
+function rememberMode(file, entry) {
+  modeCache.delete(file);
+  modeCache.set(file, entry);
+  while (modeCache.size > MODE_CACHE_LIMIT) modeCache.delete(modeCache.keys().next().value);
+}
+async function verifiedModeFile(file, profile, name, extension, io) {
+  let stat;
+  try { stat = await io.stat(file); } catch { return null; }
+  if (!stat.isFile()) return null;
+  const cached = modeCache.get(file);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.verdict;
+  let text;
+  // A locked or vanished file is retried on the next call instead of remembered.
+  try { text = decode(await io.readFile(file)).text; } catch { return null; }
+  let verdict = null;
+  try {
+    // Use the editor's decoder and mode dialect, for both DSR and T6 rules.
+    // A directory or malformed file is not an installed mode.
+    const body = withoutBlockComments(text);
+    parseEntries(body, profile.id === 'mw3' ? 'gameOpt' : 'gts');
+    // T6's folder also contains Zombies settings. Only complete multiplayer
+    // declarations selecting the file's own gametype belong in a rotation.
+    if (profile.id !== 'bo2' || bo2Gametype(body) === name.slice(0, -extension.length).toLowerCase()) verdict = name;
+  } catch { /* Malformed content stays excluded until the file changes. */ }
+  rememberMode(file, { size: stat.size, mtimeMs: stat.mtimeMs, verdict });
+  return verdict;
+}
+async function modeOptions(profile, gamePath, deps = {}) {
   if (profile.modeType === 'gametype') {
     return profile.id === 'cod4' || profile.id === 'mw2'
       ? [{ value: 'dom', label: 'Domination' }, { value: 'war', label: 'Team Deathmatch' }, { value: 'dm', label: 'Free for All' }, { value: 'sd', label: 'Search & Destroy' }]
@@ -92,20 +125,8 @@ async function modeOptions(profile, gamePath) {
   let entries = [];
   try { entries = await fs.readdir(folder); } catch { /* Folder not installed. */ }
   const candidates = entries.filter(n => n.toLowerCase().endsWith(extension) && safeName.test(n.slice(0, -extension.length)));
-  const verified = await Promise.all(candidates.map(async name => {
-    try {
-      const file = path.join(folder, name);
-      if (!(await fs.stat(file)).isFile()) return null;
-      // Use the editor's decoder and mode dialect, for both DSR and T6 rules.
-      // A directory, unreadable file or malformed UTF-16 is not an installed mode.
-      const text = withoutBlockComments(decode(await fs.readFile(file)).text);
-      parseEntries(text, profile.id === 'mw3' ? 'gameOpt' : 'gts');
-      // T6's folder also contains Zombies settings. Only complete multiplayer
-      // declarations selecting the file's own gametype belong in a rotation.
-      if (profile.id === 'bo2' && bo2Gametype(text) !== name.slice(0, -extension.length).toLowerCase()) return null;
-      return name;
-    } catch { return null; }
-  }));
+  const io = { stat: deps.stat || fs.stat, readFile: deps.readFile || fs.readFile };
+  const verified = await Promise.all(candidates.map(name => verifiedModeFile(path.join(folder, name), profile, name, extension, io)));
   return verified.filter(Boolean).map(n => ({ value: n.slice(0, -extension.length), label: n.slice(0, -extension.length).replace(/_default$/i, '').toUpperCase() }));
 }
 function shuffle(names) {

@@ -23,7 +23,7 @@ function rendererModule(relative, dependencies = {}) {
   return loaded.exports;
 }
 const i18n = rendererModule('src/i18n/index.ts');
-const { configEdits, configNumericLimits, validateConfigEdits, applyConfigValue, reconcileBackupSelection } = rendererModule('src/ConfigWorkspace.tsx', { './i18n': i18n });
+const { configEdits, configNumericLimits, validateConfigEdits, applyConfigValue, reconcileBackupSelection } = rendererModule('src/ConfigWorkspace.tsx', { './i18n': i18n, './confirm': { confirmAction: async () => true } });
 
 function configDocument(text = '', id = 'cod4', target = 'base') {
   return { ...inspectText(text, { id, target, mode: 'dom' }), path: 'synthetic-config.cfg', target, mode: 'dom', sourceRepo: '' };

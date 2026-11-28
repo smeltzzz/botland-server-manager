@@ -137,6 +137,31 @@ async function waitForCondition(win, expression) {
   })`);
 }
 
+// Destructive prompts are an in-app <dialog>. Answer the one the last click
+// opened and wait for it to close so focus has been restored.
+async function answerConfirm(win, accept = true) {
+  await waitFor(win, '.confirm-dialog[open]');
+  await executeRenderer(win, `document.querySelector('.confirm-dialog ${accept ? '.confirm-actions .button' : '.confirm-actions .outline-button'}').click()`);
+  await waitForAbsent(win, '.confirm-dialog[open]');
+}
+// Some flows only prompt when a draft is pending; answer it if it appears.
+async function answerConfirmIfOpen(win, accept = true) {
+  const shown = await executeRenderer(win, `new Promise(resolve => {
+    const started = Date.now();
+    const check = () => {
+      if (document.querySelector('.confirm-dialog[open]')) resolve(true);
+      else if (Date.now() - started > 1500) resolve(false);
+      else requestAnimationFrame(check);
+    };
+    check();
+  })`);
+  if (shown) await answerConfirm(win, accept);
+  return shown;
+}
+async function assertNoConfirm(win) {
+  assert.equal(await executeRenderer(win, "!!document.querySelector('.confirm-dialog[open]')"), false, 'no confirmation dialog may be left open');
+}
+
 app.whenReady().then(async () => {
   assert.equal(app.getPath('userData'), profile);
   assert.equal(app.getPath('sessionData'), profile);
@@ -558,10 +583,12 @@ app.whenReady().then(async () => {
     assert.equal(retainedConfig.draft, 'Synthetic edited name', 'Installation loss must not discard an unsaved config edit');
     assert.equal(retainedConfig.saveDisabled, true, 'Saving must wait for the folder to return');
     assert.match(retainedConfig.warning, /game folder is unavailable/i);
-    await executeRenderer(win, "window.confirm = () => false; document.querySelector('.detail-back button').click()");
+    await executeRenderer(win, "document.querySelector('.detail-back button').click()");
+    await answerConfirm(win, false);
     assert.equal(await executeRenderer(win, "document.querySelector('main')?.getAttribute('aria-label')"), retainedConfig.tab,
       'Declining discard must leave the editor open');
-    await executeRenderer(win, "window.confirm = () => true; document.querySelector('.detail-back button').click()");
+    await executeRenderer(win, "document.querySelector('.detail-back button').click()");
+    await answerConfirm(win, true);
     await waitFor(win, '.server-card .stop-button');
     const unavailableDashboard = await executeRenderer(win, `({
       cards: document.querySelectorAll('.server-card').length,
@@ -724,7 +751,8 @@ app.whenReady().then(async () => {
     assert.match(await executeRenderer(win, "document.querySelector('main')?.getAttribute('aria-label')"), /Maps & modes/);
     assert.equal(await executeRenderer(win, "document.querySelectorAll('.map-option.chosen').length"), 1, 'A pending save cannot admit newer map edits that its completion would overwrite');
     assert.equal(await executeRenderer(win, "document.querySelector('.detail-hero-action .stop-button')?.disabled"), false);
-    await executeRenderer(win, "window.confirm = () => true; document.querySelector('.detail-hero-action .stop-button').click()");
+    await executeRenderer(win, "document.querySelector('.detail-hero-action .stop-button').click()");
+    await answerConfirm(win, true);
     await waitFor(win, '.detail-hero-action .primary-button');
     assert.deepEqual(stopCalls, ['cod4'], 'Stop must reach IPC while an unrelated write is pending');
     win.webContents.send('manager:event', { type: 'state', snapshot: gameSnapshot({ installed: true, status: 'starting',
@@ -901,9 +929,20 @@ app.whenReady().then(async () => {
       await executeRenderer(win, "[...document.querySelectorAll('.sidebar .game-nav-item')].find(button => button.textContent.includes('BO1')).click()");
       await waitFor(win, apply ? '.firewall-apply:not(:disabled)' : '.firewall-row .inline-link:not(:disabled)');
       const firewallStarted = new Promise(resolve => { deferredFirewallChange = { started: resolve, release: null }; });
-      await executeRenderer(win, `window.confirm = () => true; document.querySelector(${JSON.stringify(apply ? '.firewall-apply' : '.firewall-row .inline-link')}).click()`);
+      await executeRenderer(win, `document.querySelector(${JSON.stringify(apply ? '.firewall-apply' : '.firewall-row .inline-link')}).click()`);
+      if (!apply) await answerConfirm(win, true);
       await firewallStarted;
       await waitFor(win, '.busy-indicator');
+      // The elapsed seconds are visible but outside the live region; otherwise
+      // a screen reader would repeat the status once per second.
+      await executeRenderer(win, 'new Promise(resolve => setTimeout(resolve, 1200))');
+      const busyLive = await executeRenderer(win, `(() => {
+        const element = document.querySelector('.busy-indicator');
+        const hidden = [...element.querySelectorAll('[aria-hidden="true"]')].map(node => node.textContent).join('');
+        return { text: element.textContent, announced: element.textContent.replace(hidden, '') };
+      })()`);
+      assert.match(busyLive.text, /\d+s/, `the busy indicator keeps counting: ${JSON.stringify(busyLive)}`);
+      assert.ok(!/\d+s/.test(busyLive.announced), `the announced busy text must not tick: ${JSON.stringify(busyLive)}`);
       await executeRenderer(win, "[...document.querySelectorAll('.sidebar .game-nav-item')].find(button => button.textContent.includes('CoD4')).click()");
       await waitFor(win, 'main[aria-label^="Call of Duty 4"]');
       const releaseFirewall = deferredFirewallChange.release;
@@ -955,9 +994,11 @@ app.whenReady().then(async () => {
     assert.match(engineControls.missingHint, /Choose MW2 folder first/);
     assert.match(engineControls.plutonium, /Plutonium/);
     // Declining an engine update confirmation must not call IPC.
-    await executeRenderer(win, "window.confirm = () => false; document.querySelector('.root-button[data-engine=cod4]').click()");
+    await executeRenderer(win, "document.querySelector('.root-button[data-engine=cod4]').click()");
+    await answerConfirm(win, false);
     assert.equal(engineAttempts, 0);
-    await executeRenderer(win, "window.confirm = () => true; document.querySelector('.root-button[data-engine=cod4]').click()");
+    await executeRenderer(win, "document.querySelector('.root-button[data-engine=cod4]').click()");
+    await answerConfirm(win, true);
     await waitFor(win, '.notice-error');
     assert.equal(engineAttempts, 1);
     assert.match(await executeRenderer(win, "document.querySelector('.notice-error')?.textContent"), /Synthetic engine update refused/);
@@ -1026,6 +1067,7 @@ app.whenReady().then(async () => {
     })`);
 
     await verifyKeyboardAndConsole(win);
+    await verifyRestartLiveRegion(win);
     assert.deepEqual(cspViolations, [], 'The renderer must not trigger Content Security Policy violations');
     const csp = await executeRenderer(win, "document.querySelector('meta[http-equiv=Content-Security-Policy]')?.content || ''");
     assert.doesNotMatch(csp, /unsafe-inline|data:/, 'The shipped CSP allows neither inline styles nor data: URLs');
@@ -1058,9 +1100,10 @@ async function verifyRecoveryAndPartialPrune(win) {
   assert.equal(await executeRenderer(win, "document.querySelector('.config-field-grid input')?.value"), 'Synthetic server');
   await waitFor(win, '.config-backup:nth-child(2) input:not(:disabled)');
   partialPrune = true;
-  await executeRenderer(win, "window.confirm = () => true; document.querySelectorAll('.config-backup input[type=checkbox]').forEach(input => input.click())");
+  await executeRenderer(win, "document.querySelectorAll('.config-backup input[type=checkbox]').forEach(input => input.click())");
   await waitFor(win, '.config-prune:not(:disabled)');
   await executeRenderer(win, "document.querySelector('.config-prune').click()");
+  await answerConfirm(win, true);
   await waitForCondition(win, "document.querySelector('.config-notice.error')?.textContent.includes('Removed 1 of 2 backups') && document.querySelectorAll('.config-backup').length === 1");
   const partial = await executeRenderer(win, "({ id: document.querySelector('.config-backup code')?.textContent, selected: document.querySelectorAll('.config-backup input:checked').length, enabled: !document.querySelector('.config-backup button')?.disabled, feedback: document.querySelector('.config-notice.error')?.textContent })");
   assert.equal(partial.id, 'sample-locked');
@@ -1078,7 +1121,8 @@ async function pressKey(win, keyCode) {
 async function verifyKeyboardAndConsole(win) {
   win.setContentSize(900, 750);
   win.webContents.send('manager:event', { type: 'state', snapshot: gameSnapshot({ status: 'stopped', blockers: [] }) });
-  await executeRenderer(win, "window.confirm = () => true; document.querySelector('[data-game=cod4]').click()");
+  await executeRenderer(win, "document.querySelector('[data-game=cod4]').click()");
+  await answerConfirmIfOpen(win, true);
   await waitFor(win, '.setup-wizard');
   const tabs = await executeRenderer(win, "[...document.querySelectorAll('.detail-tabs [role=tab]')].map(tab => ({ id: tab.dataset.tab, selected: tab.getAttribute('aria-selected'), index: tab.tabIndex }))");
   assert.equal(tabs.filter(tab => tab.index === 0).length, 1, 'A tablist has one keyboard entry point');
@@ -1092,22 +1136,24 @@ async function verifyKeyboardAndConsole(win) {
   await executeRenderer(win, `(() => {
     const input = document.querySelector('.config-field-grid input');
     input[Object.keys(input).find(key => key.startsWith('__reactProps$'))].onChange({ target: { value: 'Keyboard dirty-cancel fixture' } });
-    window.__smokeDiscardPrompts = 0;
-    window.confirm = () => { window.__smokeDiscardPrompts++; return false; };
   })()`);
   await waitFor(win, '.config-savebar button:not(:disabled)');
   await executeRenderer(win, "document.querySelector('[data-tab=configuration]').focus()");
+  let discardPrompts = 0;
   for (const key of ['Right', 'Home', 'End', 'Left']) {
     await pressKey(win, key);
+    await answerConfirm(win, false);
+    discardPrompts++;
     const declined = await executeRenderer(win, "({ selected: document.querySelector('.detail-tabs [aria-selected=true]')?.dataset.tab, active: document.activeElement?.dataset.tab, draft: document.querySelector('.config-field-grid input')?.value })");
     assert.equal(declined.selected, 'configuration', `${key}: declining discard must not activate another tab`);
     assert.equal(declined.active, 'configuration', `${key}: declining discard must not strand focus on an inactive tab`);
     assert.equal(declined.draft, 'Keyboard dirty-cancel fixture');
   }
-  assert.equal(await executeRenderer(win, 'window.__smokeDiscardPrompts'), 4);
-  await executeRenderer(win, 'window.confirm = () => true; void 0');
+  assert.equal(discardPrompts, 4);
   await pressKey(win, 'End');
+  await answerConfirm(win, true);
   await waitFor(win, '.console-panel');
+  await waitForCondition(win, "document.activeElement?.dataset?.tab === 'console'");
   await executeRenderer(win, "document.querySelector('[data-tab=rotation]').click()");
   await waitFor(win, '.map-option');
   const untouchedRotation = await executeRenderer(win, "({ port: document.querySelector('.rotation-controls input[type=number]')?.value, saveDisabled: document.querySelector('.rotation-panel .primary-button')?.disabled })");
@@ -1126,6 +1172,30 @@ async function verifyKeyboardAndConsole(win) {
   await waitFor(win, '.console-panel');
   await verifyStreamedConsole(win);
 }
+// The visible auto-restart countdown updates every second. It must stay out of
+// the live region: only the (stable) state sentence is announced.
+async function verifyRestartLiveRegion(win) {
+  win.webContents.send('manager:event', { type: 'state', snapshot: gameSnapshot({ status: 'restarting',
+    restart: { enabled: true, attempts: 2, nextAttemptAt: new Date(Date.now() + 60_000).toISOString(), cutOff: false } }) });
+  await executeRenderer(win, "document.querySelector('[data-tab=overview]')?.click()");
+  await answerConfirmIfOpen(win, true);
+  await waitFor(win, '.restart-panel .restart-state');
+  const read = () => executeRenderer(win, `(() => {
+    const live = document.querySelector('.restart-panel .sr-only[role="status"]');
+    const visible = document.querySelector('.restart-panel .restart-state');
+    return { announced: live?.textContent || '', visible: visible?.textContent || '' };
+  })()`);
+  const first = await read();
+  await executeRenderer(win, 'new Promise(resolve => setTimeout(resolve, 1300))');
+  const second = await read();
+  assert.match(first.visible, /\d+s/, 'the visible restart countdown keeps running');
+  assert.ok(first.announced.length > 0, 'the restart state is announced');
+  assert.equal(second.announced, first.announced, 'the restart live region must not re-announce every second');
+  assert.notEqual(second.visible, first.visible, 'the visible restart countdown advances');
+  win.webContents.send('manager:event', { type: 'state', snapshot: gameSnapshot({}) });
+  await waitForCondition(win, "!document.querySelector('.restart-panel .restart-state')");
+}
+
 async function verifyStreamedConsole(win) {
   const history = Array.from({ length: 120 }, (_, index) => logFixture(index));
   const next = index => logFixture(index);

@@ -39,9 +39,10 @@ async function boundedRead(file, meta) {
 }
 
 // Reads artwork once, optionally downscales it, and keeps the result as bytes.
-// The renderer receives it over `botland-art://`, so no base64 copy crosses IPC.
+// Six games × cover/hero/logo = 18 entries, so the default limit holds every
+// image a full visit touches without re-encoding on the way back.
 class ArtworkCache {
-  constructor({ encode = null, limit = 16, maxBytes = 32_000_000 } = {}) {
+  constructor({ encode = null, limit = 24, maxBytes = 32_000_000 } = {}) {
     if (!Number.isSafeInteger(limit) || limit < 0 || !Number.isSafeInteger(maxBytes) || maxBytes < 0) {
       throw new RangeError('Artwork cache limits must be non-negative integers.');
     }

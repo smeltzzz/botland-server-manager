@@ -17,6 +17,8 @@ test('prunes only old versioned botLANd files after a complete build', async () 
   const old = ['BotLANd Server Manager Setup 0.2.0.exe', 'BotLANd Server Manager Setup 0.2.0.exe.blockmap', 'BotLANd Server Manager 0.1.0.exe'];
   const other = ['botLANd Server Manager Setup 0.2.1.exe.blockmap', 'unrelated.exe', 'builder-debug.yml'];
   for (const name of [...keep, ...old, ...other]) await fs.writeFile(path.join(dir, name), name);
+  // A checksum file from a previous build must not outlive the EXEs it names.
+  await fs.writeFile(path.join(dir, 'SHA256SUMS.txt'), 'stale checksums');
   await fs.mkdir(path.join(dir, 'win-unpacked'));
   await fs.writeFile(path.join(dir, 'win-unpacked', 'custom.txt'), 'leave intact');
   assert.deepEqual((await pruneRelease(dir, '0.2.1', 'botLANd Server Manager')).sort(), old.sort());

@@ -23,6 +23,7 @@ async function fakeMain(t, manager) {
   let quitCalls = 0;
   let allowedQuits = 0;
   let onQuit = () => {};
+  let sandboxed = 0;
   class FakeWindow {
     constructor() {
       win = this;
@@ -37,6 +38,7 @@ async function fakeMain(t, manager) {
   const app = {
     isPackaged: false, requestSingleInstanceLock: () => true,
     whenReady: () => Promise.resolve(), on: (name, handler) => { handlers[name] = handler; },
+    enableSandbox: () => { sandboxed++; },
     getPath: name => path.join(profile, name),
     quit: () => {
       quitCalls++;
@@ -45,6 +47,12 @@ async function fakeMain(t, manager) {
       handlers['before-quit'](quitting);
       if (!quitting.prevented) allowedQuits++;
     },
+  };
+  const sessionCalls = { devicePermission: 0, downloads: 0 };
+  const defaultSession = {
+    setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
+    setDevicePermissionHandler: handler => { sessionCalls.devicePermission++; sessionCalls.deviceHandler = handler; },
+    on: (name, handler) => { if (name === 'will-download') { sessionCalls.downloads++; sessionCalls.downloadHandler = handler; } },
   };
   const dialog = {
     showMessageBoxSync: (...args) => { const options = args.at(-1); prompts.push(options); return options.type === 'warning' ? 1 : 0; },
@@ -57,7 +65,7 @@ async function fakeMain(t, manager) {
     module: { exports: {} }, process, __dirname: path.join(__dirname, '..', 'electron'),
     require: name => name === 'electron' ? {
       app, dialog, BrowserWindow: FakeWindow, ipcMain: { handle() {} }, shell: {},
-      session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
+      session: { defaultSession },
     } : name === './manager.cjs' ? { ServerManager: class { constructor() { return manager; } } }
       : ['./key-store.cjs', './botwarfare-source.cjs', './botwarfare-install.cjs'].includes(name)
         ? { KeyStore: class {}, BotWarfareSource: class {}, BotWarfareInstaller: class {} }
@@ -66,7 +74,7 @@ async function fakeMain(t, manager) {
   for (let attempt = 0; attempt < 100 && !win; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(win, JSON.stringify(errors));
   assert.deepEqual(errors, []);
-  return { handlers, win, prompts, errors, get quitCalls() { return quitCalls; }, get allowedQuits() { return allowedQuits; }, onQuit: callback => { onQuit = callback; } };
+  return { handlers, win, prompts, errors, sessionCalls, get sandboxed() { return sandboxed; }, get quitCalls() { return quitCalls; }, get allowedQuits() { return allowedQuits; }, onQuit: callback => { onQuit = callback; } };
 }
 async function tick() { await new Promise(resolve => setImmediate(resolve)); }
 module.exports = { fakeMain, deferred, event, tick };

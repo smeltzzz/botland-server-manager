@@ -24,7 +24,11 @@ async function runAxe(win, contextSelector = null) {
       return elements.length > 0 && elements.every(element => !element.matches(interactive) && !element.querySelector(interactive));
     });
     return axe.run(${contextSelector ? `document.querySelector(${JSON.stringify(contextSelector)})` : '{ exclude: decorations }'}, {
-      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
+      // axe ships target-size (WCAG 2.2 AA 2.5.8) disabled by default and a
+      // runOnly tag filter does not switch it on. Enable it explicitly so the
+      // audit actually covers pointer target size.
+      rules: { 'target-size': { enabled: true } }
     }).then(result => ({ violations: result.violations.map(item => ({
     id: item.id, impact: item.impact, help: item.help,
     nodes: item.nodes.map(node => {
@@ -67,9 +71,15 @@ async function verifyAuditSelfCheck(win, axeSource) {
     // 'unsafe-inline' in style-src); CSSOM style assignments are allowed.
     fixture.innerHTML = '<button id="audit-opacity"></button>'
       + '<button id="audit-contrast">Contrast regression</button>'
-      + '<div id="audit-semantic" role="checkbox" aria-disabled="true" aria-label="Missing required state" tabindex="0">Missing state</div>';
+      + '<div id="audit-semantic" role="checkbox" aria-disabled="true" aria-label="Missing required state" tabindex="0">Missing state</div>'
+      + '<span id="audit-target-row"><button id="audit-target-a">A</button><button id="audit-target-b">B</button></span>';
     fixture.querySelector('#audit-opacity').style.cssText = 'opacity:.88;min-width:44px;min-height:44px';
     fixture.querySelector('#audit-contrast').style.cssText = 'opacity:.88;background:#fff;color:#bbb;font:16px Arial';
+    // Two adjacent 16x16 targets: neither is 24x24 and their 24px circles
+    // intersect, so WCAG 2.2 target-size must report them.
+    fixture.querySelectorAll('#audit-target-a, #audit-target-b').forEach(button => {
+      button.style.cssText = 'width:16px;height:16px;padding:0;border:0;font-size:8px;display:inline-block';
+    });
     document.body.append(fixture);
   })()`);
   try {
@@ -79,7 +89,8 @@ async function verifyAuditSelfCheck(win, axeSource) {
     assert.ok(has('button-name', '#audit-opacity'), 'A nameless ENABLED opacity .88 control must remain an enforced failure');
     assert.ok(has('color-contrast', '#audit-contrast'), 'Enabled reduced-opacity low-contrast text must remain an enforced failure');
     assert.ok(has('aria-required-attr', '#audit-semantic'), 'Disabled controls must not be globally excluded from semantic rules');
-    console.log('Accessibility audit self-check: enabled opacity .88 name/contrast and disabled semantic violations were retained.');
+    assert.ok(has('target-size', '#audit-target-a'), 'Adjacent 16x16 targets must be reported by WCAG 2.2 target-size');
+    console.log('Accessibility audit self-check: enabled opacity .88 name/contrast, disabled semantic and undersized target violations were retained.');
   } finally { await executeRenderer(win, "document.querySelector('#audit-self-check')?.remove()"); }
 }
 module.exports = { settleDom, runAxe, settledAxe, verifyAuditSelfCheck };

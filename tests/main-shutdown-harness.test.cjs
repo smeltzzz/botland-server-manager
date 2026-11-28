@@ -2,6 +2,18 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { fakeMain, deferred, event, tick } = require('./main-shutdown-harness.cjs');
 
+test('main enables the renderer sandbox and refuses device and download access', async t => {
+  const manager = { hasRunning: () => false, hasModWork: () => false };
+  const harness = await fakeMain(t, manager);
+  assert.equal(harness.sandboxed, 1, 'app.enableSandbox must run before any window exists');
+  assert.equal(harness.sessionCalls.devicePermission, 1);
+  assert.equal(harness.sessionCalls.deviceHandler({}), false, 'HID/serial/USB device access must be denied');
+  assert.equal(harness.sessionCalls.downloads, 1);
+  const download = event();
+  harness.sessionCalls.downloadHandler(download);
+  assert.equal(download.prevented, true, 'a download must never start');
+});
+
 test('main drains session cleanup after stopAll has finished launch/process cleanup', async t => {
   const stop = deferred();
   const cleanup = deferred();
