@@ -61,8 +61,10 @@ test('tagged builds publish installer, portable app and checksums with write acc
   assert.match(publishJob, /actions\/download-artifact@v7/u);
   assert.doesNotMatch(publishJob, /npm ci|npm run dist:win/u);
   assert.match(publishJob, /GH_TOKEN: \$\{\{ github\.token \}\}/u);
-  assert.match(publishJob, /gh release create \$tag @assets --verify-tag[^\n]*--latest/u);
-  assert.match(publishJob, /gh release upload \$tag @assets --clobber/u, 'reruns refresh the same versioned assets');
-  assert.match(publishJob, /if \(\$draft -eq 'true'\)[\s\S]*?gh release edit \$tag --draft=false/u, 'reruns publish an existing draft after uploading the assets');
+  assert.match(publishJob, /\$repo = \$env:GITHUB_REPOSITORY/u, 'the publisher has no checkout, so every gh command must get an explicit repository');
+  assert.match(publishJob, /gh release view \$tag --repo \$repo/u);
+  assert.match(publishJob, /gh release create \$tag @assets --verify-tag[^\n]*--latest --repo \$repo/u);
+  assert.match(publishJob, /gh release upload \$tag @assets --clobber --repo \$repo/u, 'reruns refresh the same versioned assets');
+  assert.match(publishJob, /if \(\$draft -eq 'true'\)[\s\S]*?gh release edit \$tag --draft=false --repo \$repo/u, 'reruns publish an existing draft after uploading the assets');
   assert.match(publishJob, /Could not inspect the existing GitHub Release/u, 'inspection errors must not be treated as an absent release');
 });
