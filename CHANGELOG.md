@@ -2,6 +2,12 @@
 
 Notable changes to botLANd Server Manager are recorded here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.2.41
+
+### Security and reliability
+
+- Update the embedded Electron runtime to 45.7.0, including upstream Chromium and platform-component fixes.
+
 ## 1.2.40
 
 ### Accessibility
