@@ -111,22 +111,23 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
           $assets = @(Get-ChildItem -LiteralPath release -File -Filter '*.exe' | ForEach-Object { $_.FullName })
           $checksums = Resolve-Path -LiteralPath release/SHA256SUMS.txt -ErrorAction Stop
           $assets += $checksums.Path
           if ($assets.Count -ne 3) { throw 'Expected the installer, portable executable, and checksum file.' }
-          $draft = gh release view $tag --json isDraft --jq .isDraft 2>$null
+          $draft = gh release view $tag --repo $repo --json isDraft --jq .isDraft 2>$null
           $viewExit = $LASTEXITCODE
           if ($viewExit -eq 0) {
             if ($draft -notin @('true', 'false')) { throw 'Could not determine the existing release state.' }
-            gh release upload $tag @assets --clobber
+            gh release upload $tag @assets --clobber --repo $repo
             if ($LASTEXITCODE -ne 0) { throw 'Could not upload release downloads.' }
             if ($draft -eq 'true') {
-              gh release edit $tag --draft=false
+              gh release edit $tag --draft=false --repo $repo
               if ($LASTEXITCODE -ne 0) { throw 'Could not publish the existing draft release.' }
             }
           } elseif ($viewExit -eq 1) {
-            gh release create $tag @assets --verify-tag --title "botLANd Server Manager $tag" --generate-notes --latest
+            gh release create $tag @assets --verify-tag --title "botLANd Server Manager $tag" --generate-notes --latest --repo $repo
             if ($LASTEXITCODE -ne 0) { throw 'Could not create the GitHub Release.' }
           } else {
             throw 'Could not inspect the existing GitHub Release.'
