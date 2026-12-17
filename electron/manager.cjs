@@ -20,6 +20,7 @@ const { redactLog } = require('./session-logs.cjs');
 const { buildFirewallApplyLines, buildFirewallRemoveLines } = require('./firewall-rule.cjs');
 const { SOURCES } = require('./botwarfare-source.cjs');
 const { assertSafeDescendant, MAX_CONFIG_BYTES, readFileBounded } = require('./path-safety.cjs');
+const { queryLocalServer } = require('./server-query.cjs');
 const exec = promisify(execFile);
 const safeName = /^[a-z0-9_]+$/i;
 async function exists(file) { try { await fs.access(file); return true; } catch { return false; } }
@@ -70,7 +71,7 @@ class ServerManager {
   constructor(settingsPath, notify, services = {}) {
     this.settingsPath = settingsPath;
     this.notify = notify;
-    this.data = { games: {}, updatesEnabled: true, locale: 'en' };
+    this.data = { games: {}, updatesEnabled: true, locale: 'en', minimizeToTray: false, crashNotifications: false };
     this.plutonium = services.plutonium;
     this.engineUpdater = services.engineUpdater;
     this.engineBusy = new Set();
@@ -149,6 +150,8 @@ class ServerManager {
     }
     if (typeof stored.updatesEnabled === 'boolean') this.data.updatesEnabled = stored.updatesEnabled;
     if (typeof stored.locale === 'string' && validLocale(stored.locale)) this.data.locale = stored.locale;
+    if (typeof stored.minimizeToTray === 'boolean') this.data.minimizeToTray = stored.minimizeToTray;
+    if (typeof stored.crashNotifications === 'boolean') this.data.crashNotifications = stored.crashNotifications;
     if (isPlainObject(stored.games)) {
       for (const id of order) {
         const entry = stored.games[id];
@@ -237,7 +240,7 @@ class ServerManager {
     this.orphanTimer = setInterval(() => { this.rescanOrphans().catch(() => {}); }, 60_000);
     this.orphanTimer.unref?.();
   }
-  async rescanInstallations() {
+  async rescanInstallations({ broadcast = true } = {}) {
     const previous = this.detected;
     let next;
     try { next = await this.detectInstallations(); }
@@ -260,7 +263,7 @@ class ServerManager {
     // Keep the read-only diagnostic off the snapshot path. Only a real startup
     // installation scan installs this unref'd periodic refresh.
     this.ensureOrphanTimer();
-    await this.broadcastState();
+    if (broadcast) await this.broadcastState();
     return true;
   }
   async rescanOrphans({ broadcast = true } = {}) {
@@ -420,6 +423,16 @@ class ServerManager {
     await this.broadcastState();
     return true;
   }
+  async setMinimizeToTray(enabled) {
+    if (typeof enabled !== 'boolean') throw new Error('Minimize to tray must be on or off.');
+    await this.updateSettings(data => { data.minimizeToTray = enabled; });
+    await this.broadcastState().catch(() => {});
+  }
+  async setCrashNotifications(enabled) {
+    if (typeof enabled !== 'boolean') throw new Error('Crash notifications must be on or off.');
+    await this.updateSettings(data => { data.crashNotifications = enabled; });
+    await this.broadcastState().catch(() => {});
+  }
   async setUpdateChecks(enabled) {
     if (typeof enabled !== 'boolean') throw new Error('Update checks must be on or off.');
     await this.updateSettings(data => { data.updatesEnabled = enabled; });
@@ -463,7 +476,8 @@ class ServerManager {
     const ref = resolved ? resolved.ref || null : channel === 'stable' ? SOURCES[id].tag || SOURCES[id].commit : null;
     const verified = supported && channel === 'stable' && (resolved ? resolved.verified === true : Boolean(SOURCES[id].sha256));
     const resolvable = resolved ? Boolean(ref && resolved.assetUrl && ['tag', 'commit'].includes(resolved.refType)) : Boolean(ref);
-    const source = { supported, verified, installable: supported && resolvable && (channel === 'development' || verified), ref,
+    const pinnedRef = SOURCES[id].tag || SOURCES[id].commit || null;
+    const source = { supported, verified, installable: supported && resolvable && (channel === 'development' || verified), ref, pinnedRef,
       notes: resolved ? resolved.notes : 'Update checks are off. Use Check now to see upstream release notes.',
       status: resolved ? resolved.status : 'disabled' };
     return { ...status, channel, source };
@@ -696,7 +710,11 @@ class ServerManager {
         restart: { enabled: this.data.games?.[id]?.autoRestart === true, attempts: restart?.attempts || 0,
           nextAttemptAt: restart?.nextAttemptAt || null, cutOff: restart?.cutOff || false } };
     }));
-    return { games, updatesEnabled: this.data.updatesEnabled, updates: this.botUpdates, detectError: this.detectError || null, locale: this.data.locale || 'en', plutonium: await this.plutoniumStatus() };
+    return {
+      games, updatesEnabled: this.data.updatesEnabled, updates: this.botUpdates, detectError: this.detectError || null,
+      locale: this.data.locale || 'en', minimizeToTray: this.data.minimizeToTray === true,
+      crashNotifications: this.data.crashNotifications === true, plutonium: await this.plutoniumStatus(),
+    };
   }
   // Snapshots are built asynchronously and can finish out of order. A snapshot
   // that finishes after a newer one has been sent is stale and is dropped.
@@ -712,7 +730,7 @@ class ServerManager {
   // bounded and redacted by addLog; return copies so callers cannot mutate them.
   getLogs(id) {
     profileFor(id);
-    return (this.logs.get(id) || []).slice(-120).map(entry => ({ ...entry }));
+    return (this.logs.get(id) || []).slice(-500).map(entry => ({ ...entry }));
   }
   addLog(id, text, level = 'info', key = '', source = 'manager') {
     // Bound the input before running the redaction patterns. If a key crosses
@@ -729,7 +747,7 @@ class ServerManager {
     const entry = { at: new Date().toISOString(), level, message, source };
     const lines = this.logs.get(id) || [];
     lines.push(entry);
-    if (lines.length > 400) lines.splice(0, lines.length - 400);
+    if (lines.length > 1000) lines.splice(0, lines.length - 1000);
     this.logs.set(id, lines);
     if (this.instances.get(id)?.sessionOpen && this.sessionLogs) {
       // A failed disk append closes the session log instead of retrying (and
@@ -875,7 +893,7 @@ class ServerManager {
     await this.broadcastState().catch(() => {});
     return file;
   }
-  async configTarget(id, target = 'base', mode) {
+  async configTarget(id, target = 'base', mode, { forBackup = false } = {}) {
     const profile = profileFor(id);
     const gamePath = await this.gamePath(id);
     if (!gamePath) throw new Error('Select the game folder first.');
@@ -887,10 +905,17 @@ class ServerManager {
       const safe = await assertSafeDescendant(gamePath, path.join(gamePath, profile.config), { allowMissingLeaf: true, rejectHardLinks: true });
       return { file: safe.target, root: safe.root, mode: selectedMode };
     }
-    const modes = await modeOptions(profile, gamePath);
-    if (!modes.some(item => item.value === selectedMode)) throw new Error('Selected mode is not installed.');
     const file = id === 'mw3' ? path.join(gamePath, 'admin', `${selectedMode}.dsr`)
       : path.join(gamePath, 'main', 'gamesettings', `${selectedMode}.cfg`);
+    // Backup listing/restore/prune must still reach a missing or damaged mode
+    // file (the entire point of mode recovery), while editing requires a valid
+    // installed playable ruleset.
+    if (forBackup) {
+      const safe = await assertSafeDescendant(gamePath, file, { allowMissingLeaf: true, rejectHardLinks: true });
+      return { file: safe.target, root: safe.root, mode: selectedMode };
+    }
+    const modes = await modeOptions(profile, gamePath);
+    if (!modes.some(item => item.value === selectedMode)) throw new Error('Selected mode is not installed.');
     const safe = await assertSafeDescendant(gamePath, file, { rejectHardLinks: true });
     return { file: safe.target, root: safe.root, mode: selectedMode };
   }
@@ -925,15 +950,15 @@ class ServerManager {
     }
   }
   async listConfigBackups(id, target = 'base', mode) {
-    const { file } = await this.configTarget(id, target, mode);
+    const { file } = await this.configTarget(id, target, mode, { forBackup: true });
     return listBackups(file);
   }
   async previewConfigRestore(id, target, mode, backupId) {
-    const { file } = await this.configTarget(id, target, mode);
+    const { file } = await this.configTarget(id, target, mode, { forBackup: true });
     return previewRestore(file, backupId);
   }
   async restoreConfigBackup(id, target, mode, backupId, token) {
-    const { file } = await this.configTarget(id, target, mode);
+    const { file } = await this.configTarget(id, target, mode, { forBackup: true });
     let restored;
     try { restored = await restoreBackup(file, backupId, token); }
     finally { this.invalidateConfigCache(); }
@@ -942,7 +967,7 @@ class ServerManager {
     return restored;
   }
   async pruneConfigBackups(id, target, mode, ids) {
-    const { file } = await this.configTarget(id, target, mode);
+    const { file } = await this.configTarget(id, target, mode, { forBackup: true });
     return pruneBackups(file, ids);
   }
   // Returns the resolved file and metadata; the bytes are served by the
@@ -1019,19 +1044,14 @@ class ServerManager {
       'ConvertTo-Json -InputObject @($rules) -Compress -Depth 4',
     ].join('\n');
     const encoded = Buffer.from(script, 'utf16le').toString('base64');
-    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+    const output = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
       { timeout: 20000, windowsHide: true, maxBuffer: 1_000_000 });
-    const rules = JSON.parse(String(stdout).trim() || '[]');
+    const stdout = typeof output === 'string' ? output : output?.stdout;
+    const rules = JSON.parse(String(stdout ?? '').trim() || '[]');
     if (!Array.isArray(rules)) throw new Error('Unexpected firewall query result.');
     return rules;
   }
-  async firewallStatus(id) {
-    profileFor(id);
-    const port = this.firewallPort(id);
-    const name = this.firewallName(id);
-    let rules;
-    try { rules = await this.firewallQuery(name); }
-    catch { return { name, port, state: 'unknown' }; }
+  evaluateFirewallRules(name, port, rules) {
     if (!rules.length) return { name, port, state: 'missing' };
     // Effective duplicates (including GPO rules) are ambiguous; fail closed.
     if (rules.length > 1) return { name, port, state: 'drift' };
@@ -1056,6 +1076,54 @@ class ServerManager {
     // An unmarked legacy rule can be replaced by Apply after its full elevated
     // fingerprint check, but must not be mistaken for botLANd ownership here.
     return { name, port, state, ...(owned ? { managed: true } : {}), ...(legacy ? { legacy: true } : {}) };
+  }
+  async firewallStatus(id) {
+    profileFor(id);
+    const port = this.firewallPort(id);
+    const name = this.firewallName(id);
+    let rules;
+    try { rules = await this.firewallQuery(name); }
+    catch { return { name, port, state: 'unknown' }; }
+    return this.evaluateFirewallRules(name, port, rules);
+  }
+  // Batch-read every managed game's rule in a single PowerShell invocation so
+  // switching between games does not spawn two powershell.exe processes per click.
+  async firewallStatusAll() {
+    const names = order.map(id => this.firewallName(id));
+    const listLiteral = names.map(name => `'${name.replaceAll("'", "''")}'`).join(',');
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "$ProgressPreference = 'SilentlyContinue'",
+      `$wanted = @(${listLiteral})`,
+      '$found = @(Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStore -DisplayName $wanted -ErrorAction SilentlyContinue -ErrorVariable lookupErrors)',
+      "$failure = @($lookupErrors | Where-Object { $_.CategoryInfo.Category -ne 'ObjectNotFound' })",
+      'if ($failure.Count) { throw $failure[0] }',
+      '$rules = foreach ($rule in $found) {',
+      '  $ports = $rule | Get-NetFirewallPortFilter',
+      '  $addresses = $rule | Get-NetFirewallAddressFilter',
+      '  $apps = $rule | Get-NetFirewallApplicationFilter',
+      '  $services = $rule | Get-NetFirewallServiceFilter',
+      '  [pscustomobject]@{ displayName = [string]$rule.DisplayName; group = [string]$rule.Group; description = [string]$rule.Description; source = [string]$rule.PolicyStoreSourceType; enabled = [string]$rule.Enabled; direction = [string]$rule.Direction; action = [string]$rule.Action; profile = [string]$rule.Profile; protocol = [string]$ports.Protocol; localPort = @($ports.LocalPort | ForEach-Object { [string]$_ }); remotePort = @($ports.RemotePort | ForEach-Object { [string]$_ }); localAddress = @($addresses.LocalAddress | ForEach-Object { [string]$_ }); remoteAddress = @($addresses.RemoteAddress | ForEach-Object { [string]$_ }); program = [string]$apps.Program; service = [string]$services.Service }',
+      '}',
+      'ConvertTo-Json -InputObject @($rules) -Compress -Depth 4',
+    ].join('\n');
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    let rules;
+    try {
+      const output = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+        { timeout: 20000, windowsHide: true, maxBuffer: 1_000_000 });
+      const stdout = typeof output === 'string' ? output : output?.stdout;
+      rules = JSON.parse(String(stdout ?? '').trim() || '[]');
+      if (!Array.isArray(rules)) throw new Error('Unexpected firewall query result.');
+    } catch {
+      return Object.fromEntries(order.map(id => [id, { name: this.firewallName(id), port: this.firewallPort(id), state: 'unknown' }]));
+    }
+    return Object.fromEntries(order.map(id => {
+      const name = this.firewallName(id);
+      const port = this.firewallPort(id);
+      const matched = rules.filter(item => item && String(item.displayName) === name);
+      return [id, this.evaluateFirewallRules(name, port, matched)];
+    }));
   }
   firewallJournal(id) { return `${this.settingsPath}.firewall-${id}.json`; }
   // Atomic (temp + fsync + rename) so a crash never leaves a truncated journal.
@@ -1089,7 +1157,12 @@ class ServerManager {
       '} catch {',
       '  $message = [string]$_',
       '}',
-      `@{ ok = [string]::IsNullOrEmpty($message); message = $message } | ConvertTo-Json | Set-Content -LiteralPath '${resultFile.replaceAll("'", "''")}' -Encoding UTF8`,
+      // Write the result exclusively with FileMode.CreateNew so a pre-planted
+      // symlink or hardlink in the temp workspace cannot redirect an elevated write.
+      `$payload = (@{ ok = [string]::IsNullOrEmpty($message); message = $message } | ConvertTo-Json -Compress)`,
+      `$bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)`,
+      `$stream = [System.IO.File]::Open('${resultFile.replaceAll("'", "''")}', [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)`,
+      'try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush() } finally { $stream.Dispose() }',
     ].join('\n');
     // Pass the script inline rather than as a file in a user-writable folder,
     // so nothing can be swapped in between the UAC prompt and execution.
@@ -1306,6 +1379,7 @@ class ServerManager {
     // Capture the effective installation and reserve synchronously, before ANY
     // cleanup, installer recovery, broadcast, or settings persistence can yield.
     const launchPath = this.options(id).gamePath || this.detected?.games?.[id]?.gamePath || '';
+    const launchPathSource = this.options(id).gamePath ? 'manual' : launchPath ? 'steam' : 'none';
     try {
       if (!retry && this.instances.get(id)?.status === 'restarting') this.cancelRestart(id);
       if (this.instances.has(id)) throw new Error('This server is already starting or running.');
@@ -1315,7 +1389,8 @@ class ServerManager {
       restart = this.restartState(id);
       if (!retry) { restart.crashes = []; restart.attempts = 0; restart.cutOff = false; }
       else if (restart.cutOff || restart.suppressed || this.data.games?.[id]?.autoRestart !== true) return;
-      instance = { status: 'starting', child: null, startedAt: null, activePort: null, cancelled: false, stopPromise: null, closed: false,
+      instance = { status: 'starting', child: null, startedAt: null, activePort: null, launchPath, pathSource: launchPathSource,
+        cancelled: false, stopPromise: null, closed: false,
         logKey: '', logTail: null, sessionOpen: false, sessionStarted: false, cleanupPromise: null };
       instance.launchDone = new Promise(resolve => { instance.resolveLaunch = resolve; });
       this.instances.set(id, instance);
@@ -1602,6 +1677,29 @@ class ServerManager {
     if (!this.shuttingDown) return;
     this.shuttingDown = false;
     this.ensureOrphanTimer();
+  }
+  async sendConsoleCommand(id, command) {
+    profileFor(id);
+    if (id !== 'cod4') throw new Error('Interactive console commands are only supported for CoD4 (Cod4R -nogui).');
+    if (typeof command !== 'string') throw new Error('Invalid console command.');
+    const trimmed = command.trim();
+    const hasControl = [...trimmed].some(char => { const code = char.charCodeAt(0); return code < 32 || code === 127; });
+    if (!trimmed || trimmed.length > 256 || hasControl) {
+      throw new Error('Console command must be 1–256 printable single-line characters.');
+    }
+    const instance = this.instances.get(id);
+    if (!instance || instance.status !== 'running' || !instance.child?.stdin || instance.child.stdin.destroyed || instance.child.stdin.writable === false) {
+      throw new Error('Start the CoD4 server before sending console commands.');
+    }
+    instance.child.stdin.write(`${trimmed}\n`);
+    this.addLog(id, `> ${trimmed}`, 'info', '', 'manager');
+    return true;
+  }
+  async queryServer(id) {
+    profileFor(id);
+    const instance = this.instances.get(id);
+    if (!instance || instance.status !== 'running' || !instance.activePort) return null;
+    return queryLocalServer(instance.activePort);
   }
   hasRunning() { return this.instances.size > 0; }
   // A Bot Warfare change rewrites game files; quitting in the middle of it

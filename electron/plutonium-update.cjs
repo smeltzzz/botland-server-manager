@@ -186,14 +186,22 @@ class PlutoniumUpdater {
   }
   async ensureUpdater() {
     let cached;
-    try { cached = await fs.readFile(this.exe); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    try {
+      const stat = await fs.lstat(this.exe);
+      if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('The cached Plutonium updater is not a regular file.');
+      cached = await fs.readFile(this.exe);
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (cached && crypto.createHash('sha256').update(cached).digest('hex') === this.sha256) return;
     await fs.mkdir(this.dir, { recursive: true });
     const bytes = await downloadUpdater({ fetch: this.fetch, sha256: this.sha256 });
     const temp = `${this.exe}.${crypto.randomUUID()}.tmp`;
+    let handle;
     try {
-      await fs.writeFile(temp, bytes);
+      handle = await fs.open(temp, 'wx', 0o600);
+      await handle.writeFile(bytes);
+      await handle.sync();
+      await handle.close();
+      handle = undefined;
       // Windows cannot rename over an existing file. Never run the old copy if
       // it changed: replacement failure leaves the update failed, not trusted.
       if (cached) await fs.rm(this.exe);
@@ -202,7 +210,10 @@ class PlutoniumUpdater {
       if (crypto.createHash('sha256').update(installed).digest('hex') !== this.sha256) {
         throw new Error('The cached Plutonium updater did not match the verified version, so it was not used.');
       }
-    } finally { await fs.rm(temp, { force: true }).catch(() => {}); }
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+      await fs.rm(temp, { force: true }).catch(() => {});
+    }
   }
   /** Install or update Plutonium. Concurrent callers share one run. */
   update() {

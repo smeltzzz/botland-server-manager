@@ -28,25 +28,27 @@ const entry = index => ({
 test('a delayed log snapshot retains live lines emitted after the main process captured its history', async () => {
   let resolveHistory;
   const store = await logStore(() => new Promise(resolve => { resolveHistory = resolve; }));
+  const limit = store.LOG_LIMIT;
   const loading = store.loadGameLogs('cod4');
-  store.appendLogs({ cod4: [entry(120)] });
-  resolveHistory(Array.from({ length: 120 }, (_, index) => entry(index)));
+  store.appendLogs({ cod4: [entry(limit)] });
+  resolveHistory(Array.from({ length: limit }, (_, index) => entry(index)));
   await loading;
   const lines = store.useGameLogs('cod4');
-  assert.equal(lines.length, 120);
-  assert.equal(lines.at(-1).message, 'line 120');
+  assert.equal(lines.length, limit);
+  assert.equal(lines.at(-1).message, `line ${limit}`);
   assert.equal(lines.some(item => item.message === 'line 0'), false);
 });
 
 test('a delayed log snapshot de-duplicates live lines already included in its history', async () => {
   let resolveHistory;
   const store = await logStore(() => new Promise(resolve => { resolveHistory = resolve; }));
+  const limit = store.LOG_LIMIT;
   const loading = store.loadGameLogs('cod4');
-  store.appendLogs({ cod4: [entry(120), entry(121)] });
-  resolveHistory(Array.from({ length: 121 }, (_, index) => entry(index)));
+  store.appendLogs({ cod4: [entry(limit), entry(limit + 1)] });
+  resolveHistory(Array.from({ length: limit + 1 }, (_, index) => entry(index)));
   await loading;
   const lines = store.useGameLogs('cod4');
-  assert.equal(lines.length, 120);
-  assert.equal(lines.at(-1).message, 'line 121');
-  assert.equal(lines.filter(item => item.message === 'line 120').length, 1);
+  assert.equal(lines.length, limit);
+  assert.equal(lines.at(-1).message, `line ${limit + 1}`);
+  assert.equal(lines.filter(item => item.message === `line ${limit}`).length, 1);
 });

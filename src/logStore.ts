@@ -5,12 +5,18 @@ import type { GameId, LogEntry } from './types';
 // re-renders the console that shows them, not the whole App tree. Snapshots
 // no longer carry logs; each game is seeded from getLogs (startup, game open,
 // session start) and then extended by live log events.
-const LIMIT = 120;
+export const LOG_LIMIT = 500;
+const LIMIT = LOG_LIMIT;
 const empty: LogEntry[] = [];
 const lines = new Map<GameId, LogEntry[]>();
 const listeners = new Set<() => void>();
 
 function notify() { for (const listener of listeners) listener(); }
+
+export function clearGameLogs(id: GameId) {
+  lines.set(id, empty);
+  notify();
+}
 
 // getLogs already includes every line emitted before it resolved; live lines
 // queued after that are de-duplicated by appendLogs' overlap check.

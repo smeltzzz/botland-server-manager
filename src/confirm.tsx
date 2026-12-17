@@ -6,6 +6,7 @@ import { t } from './i18n';
 // audited, so every destructive prompt goes through this queue instead.
 interface ConfirmRequest {
   id: number;
+  title: string;
   message: string;
   confirmLabel: string;
   cancelLabel: string;
@@ -29,6 +30,8 @@ function subscribe(listener: () => void) {
 function getSnapshot() { return current; }
 
 export interface ConfirmOptions {
+  /** Optional heading displayed at the top of the dialog. */
+  title?: string;
   /** Label of the confirming button. */
   confirmLabel?: string;
   cancelLabel?: string;
@@ -41,6 +44,7 @@ export function confirmAction(message: string, options: ConfirmOptions = {}): Pr
   return new Promise<boolean>(resolve => {
     queue.push({
       id: nextId++,
+      title: options.title || (options.danger ? t('Confirm destructive action') : t('Confirm action')),
       message,
       confirmLabel: options.confirmLabel || t('Continue'),
       cancelLabel: options.cancelLabel || t('Cancel'),
@@ -91,12 +95,13 @@ export function ConfirmHost() {
   return <dialog
     className="confirm-dialog"
     ref={dialog}
+    role={request.danger ? 'alertdialog' : undefined}
     aria-labelledby="confirm-dialog-title"
     aria-describedby="confirm-dialog-message"
     onCancel={event => { event.preventDefault(); settle(false); }}
     onClick={event => { if (event.target === dialog.current) settle(false); }}
   >
-    <h2 className="sr-only" id="confirm-dialog-title">{t('Confirm action')}</h2>
+    <h2 className="confirm-dialog-title" id="confirm-dialog-title">{request.title}</h2>
     <p id="confirm-dialog-message">{request.message}</p>
     <div className="confirm-actions">
       <button type="button" className="outline-button" ref={cancelButton} onClick={() => settle(false)}>{request.cancelLabel}</button>

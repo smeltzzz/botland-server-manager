@@ -2,6 +2,31 @@
 
 Notable changes to botLANd Server Manager are recorded here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.2.42
+
+### Functionality and reliability
+
+- Detect Multiplayer-only Steam installs and artwork across split Call of Duty Steam AppIDs (MW2 `10190`, BO1 `42710`, BO2 `202990`, MW3 `42690`/`42680`/`42750`).
+- Scan non-English Steam `zone/` language folders for CoD4, MW2 and MW3 maps instead of assuming `zone/english`.
+- Fix mode-file backup listing, restore preview, restore and pruning when an MW3 `.dsr` or BO2 `.cfg` ruleset is missing or damaged.
+- Record `launchPath` and `pathSource` on active server instances so running or restarting servers retain their launched folder even if Steam detection changes.
+- Surface Bot Warfare `verified`/`installable` pin status in the UI before clicking Install/Update, with a direct link to botLANd Releases when an upstream release awaits a new build.
+- Add local loopback UDP `getinfo` live telemetry (current map and player count), live server uptime, friendly Call of Duty map names, one-click Restart, Dashboard bulk Start/Stop, Cod4R interactive console commands, a 500-line filtered console view, one-click `connect` command copy, and proactive UDP port-conflict warnings.
+
+### Security and performance
+
+- Write elevated firewall `result.json` exclusively with `FileMode.CreateNew`, route `openConfig` through `configTarget()` path-safety checks, make `ipc-validate.cjs` an exhaustive action allowlist, terminate timed-out IW4x launcher trees on Windows, and validate/fsync the cached Plutonium updater.
+- Tighten log redaction so plain English messages stay intact while bare credential commands remain masked.
+- Update Electron to `45.8.1` and Vite to `6.4.6`.
+- Skip the discarded pre-window startup broadcast and redundant post-action snapshots, cache `KeyStore.has()` presence by file SHA-256 digest, batch Windows Firewall status reads, and isolate Dashboard card artwork state in a memoized `GameCard`.
+
+### UX, accessibility and Windows desktop polish
+
+- Replace the single global busy lock with scoped per-game busy tracking, bring Dashboard server cards above the fold, compact the sidebar with distinct engine badges (`IW3`/`T4`/`IW4`/`T5`/`IW5`/`T6`), raise the UI typography floor to 12–13 px, and add a directional hero artwork gradient.
+- Enhance the Configuration editor with a prominent relative filename, Show in Explorer, sticky save bar with Discard and `Ctrl+S`, `EDITED` field highlights, preserved search queries, CoD `^0`–`^9` hostname color preview, and friendlier Bot Warfare field labels.
+- Align native Windows chrome with the dark theme (`nativeTheme.themeSource = 'dark'` outside High Contrast), persist keyboard zoom across restarts, add taskbar progress/running-server overlay signals, and offer opt-in Minimize to system tray and Desktop crash notifications.
+- Fix selected-map checkmark and visibility-switch contrast, sticky notice/sidebar focus clearance, missing i18n keys, ARIA landmark/switch/alertdialog semantics, and RTL mirroring.
+
 ## 1.2.41
 
 ### Security and reliability

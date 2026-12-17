@@ -16,9 +16,11 @@ const authorization = /(\b(?:Proxy-)?Authorization[ \t]*:[ \t]*)[^\r\n]*/gi;
 const assignment = new RegExp(String.raw`(\b${name}[ \t]*(?:=|:)[ \t]*)${value}`, 'gi');
 const setCommand = new RegExp(String.raw`(\bset(?:a|s|u)?[ \t]+${name}[ \t]+)${value}`, 'gi');
 // Console commands can be echoed without `set`, with quoted or bare values.
-// Require a complete name boundary: do not start matching inside another dvar.
-// Horizontal whitespace keeps a value on its own line; separators remain intact.
-const bareCommand = new RegExp(String.raw`(?<![a-z0-9_.-])(${name}[ \t]+)${value}`, 'gi');
+// Anchor to line start or command separators (;, +, or "prefix: ") and require
+// a dvar-shaped name (contains _ or .) or an exact sensitive command name so
+// ordinary prose such as "Plutonium server key is not available." stays intact.
+const bareName = String.raw`(?:[a-z0-9_.-]*[_.][a-z0-9_.-]*(?:guid|token|key|secret|passwd|password|auth|rcon)[a-z0-9_.-]*|(?:guid|token|key|secret|passwd|password|auth|rcon)[a-z0-9_.-]*[_.][a-z0-9_.-]*|rconpassword|rcon_password|g_password|sv_password|key|rcon|passwd|password|secret|token|guid|auth)`;
+const bareCommand = new RegExp(String.raw`((?:^|[;,\r\n][ \t]*|\+|:[ \t]+)${bareName}[ \t]+)${value}`, 'gim');
 const sessionName = /^session-\d{8}T\d{9}Z-[a-f0-9-]{36}\.jsonl$/;
 // games_mp.log event lines (join, quit, kill, damage, weapon, say) carry player
 // GUIDs as semicolon-separated fields, e.g. `0:12 J;0123abcd...;3;Name`.

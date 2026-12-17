@@ -746,7 +746,7 @@ test('elevated firewall changes run inline, report the real failure and clean up
   const resultFor = args => {
     const encoded = args.at(-1).match(/'-EncodedCommand','([A-Za-z0-9+/=]+)'/)[1];
     const script = Buffer.from(encoded, 'base64').toString('utf16le');
-    const resultFile = script.match(/-LiteralPath '([^']+)'/)[1];
+    const resultFile = script.match(/File\]::Open\('([^']+)', \[System\.IO\.FileMode\]::CreateNew/)[1];
     workspaces.push(path.dirname(resultFile));
     return resultFile;
   };

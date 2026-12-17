@@ -62,6 +62,10 @@ class KeyStore {
     this.safeStorage = safeStorage;
     this.asyncProvider = asyncProvider;
     this.queue = Promise.resolve();
+    // Cache verified presence by exact file digest so snapshots do not run
+    // four DPAPI decryptions on every poll, while even a same-millisecond
+    // 1-bit tamper invalidates immediately. Never stores plaintext keys.
+    this.presenceCache = { digest: null, present: new Set() };
   }
 
   // Fail closed rather than using safeStorage's unencrypted fallback (including
@@ -82,14 +86,14 @@ class KeyStore {
     return pending;
   }
 
-  async read() {
+  async readWithDigest() {
     let body;
     try {
       const info = await fs.lstat(this.filePath);
       if (!info.isFile() || info.size > maxFileBytes) throw new Error(invalidStore);
       body = await fs.readFile(this.filePath, 'utf8');
     } catch (error) {
-      if (error.code === 'ENOENT') return {};
+      if (error.code === 'ENOENT') return { keys: {}, digest: 'missing' };
       throw storeError(invalidStore, 'damaged');
     }
     try {
@@ -101,11 +105,20 @@ class KeyStore {
         validId(id);
         decodeCipher(value);
       }
-      return document.keys;
+      const digest = crypto.createHash('sha256').update(body, 'utf8').digest('hex');
+      return { keys: document.keys, digest };
     } catch {
       // Neither malformed file content nor decryptor exceptions should reach UI/logs.
       throw storeError(invalidStore, 'damaged');
     }
+  }
+
+  async read() {
+    return (await this.readWithDigest()).keys;
+  }
+
+  invalidatePresenceCache() {
+    this.presenceCache = { digest: null, present: new Set() };
   }
 
   // Recovery for a keys.json that can never be read again: keep the bad file
@@ -121,6 +134,7 @@ class KeyStore {
       }
       const name = `${path.basename(this.filePath)}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
       await fs.rename(this.filePath, path.join(path.dirname(this.filePath), name));
+      this.invalidatePresenceCache();
       return name;
     });
   }
@@ -138,6 +152,7 @@ class KeyStore {
       await handle.close();
       handle = undefined;
       await fs.rename(temp, this.filePath);
+      this.invalidatePresenceCache();
     } finally {
       if (handle) await handle.close().catch(() => {});
       await fs.rm(temp, { force: true }).catch(() => {});
@@ -171,9 +186,15 @@ class KeyStore {
     validId(id);
     return this.run(async () => {
       await this.requireEncryption();
-      const stored = (await this.read())[id];
+      const { keys, digest } = await this.readWithDigest();
+      if (this.presenceCache.digest !== digest) {
+        this.presenceCache = { digest, present: new Set() };
+      }
+      const stored = keys[id];
       if (stored === undefined) return false;
+      if (this.presenceCache.present.has(id)) return true;
       await decryptKey(this.safeStorage, stored);
+      this.presenceCache.present.add(id);
       return true;
     });
   }

@@ -25,19 +25,31 @@ async function customMaps(root) {
   return names;
 }
 function storage(code) { return path.join(process.env.LOCALAPPDATA || '', 'Plutonium', 'storage', code); }
+// Immediate non-symlink subfolders of a game's `zone/` directory cover every
+// Steam language install (english, french, german, spanish, polish, russian,
+// dlc, etc.) without descending into unrelated trees.
+async function zoneSubdirs(root, exclude = new Set()) {
+  let entries;
+  try { entries = await fs.readdir(root, { withFileTypes: true }); } catch { return []; }
+  return entries
+    .filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && !exclude.has(entry.name.toLowerCase()))
+    .map(entry => path.join(root, entry.name));
+}
 async function scanMaps(profile, gamePath) {
   const g = (...parts) => path.join(gamePath, ...parts);
   const s = (code, ...parts) => path.join(storage(code), ...parts);
   let names = [];
   if (profile.id === 'cod4' || profile.id === 'waw') {
-    const roots = profile.id === 'cod4' ? [g('zone', 'english'), g('zone')] : [g('zone'), s('t4', 'zone')];
+    const roots = profile.id === 'cod4' ? [g('zone'), ...await zoneSubdirs(g('zone'))] : [g('zone'), s('t4', 'zone')];
     const zone = (await Promise.all(roots.map(r => filesUnder(r, profile.id === 'waw')))).flat();
     const files = new Set(zone.map(f => f.name));
     names = zone.filter(f => f.name.startsWith('mp_') && !f.name.endsWith('_load') && files.has(`${f.name}_load`)).map(f => f.name);
     const userRoots = profile.id === 'cod4' ? [g('usermaps')] : [g('usermaps'), s('t4', 'usermaps')];
     names.push(...(await Promise.all(userRoots.map(customMaps))).flat());
   } else if (profile.id === 'mw2') {
-    const roots = [g('zone', 'english'), g('zone', 'dlc'), g('zone', 'iw4x', 'x86', 'english'), g('zone', 'iw4x', 'x86', 'dlc')];
+    const baseZone = await zoneSubdirs(g('zone'), new Set(['iw4x', 'patch']));
+    const iw4xZone = await zoneSubdirs(g('zone', 'iw4x', 'x86'), new Set(['patch']));
+    const roots = [...new Set([g('zone', 'english'), g('zone', 'dlc'), ...baseZone, ...iw4xZone])];
     const files = (await Promise.all([...roots, g('zone', 'iw4x', 'x86', 'patch')].map(r => filesUnder(r)))).flat();
     const base = new Set(files.filter(f => !f.root.endsWith('patch')).map(f => f.name));
     names = files.filter(f => f.name.endsWith('_load')).map(f => f.name.slice(0, -5)).filter(n => /^(mp_|co_|oilrig$)/.test(n) && base.has(n));
@@ -47,7 +59,8 @@ async function scanMaps(profile, gamePath) {
     const zone = (await Promise.all([g('zone'), s(code, 'zone')].map(r => filesUnder(r, true)))).flat();
     names = zone.map(f => f.name).filter(n => n.startsWith('mp_') && !/_(load|patch)$/.test(n) && n !== 'mp_frontend');
   } else if (profile.id === 'mw3') {
-    const roots = [g('zone', 'english'), g('zone', 'dlc'), s('iw5', 'zone')];
+    const zoneDirs = await zoneSubdirs(g('zone'));
+    const roots = [...new Set([g('zone', 'english'), g('zone', 'dlc'), ...zoneDirs, s('iw5', 'zone')])];
     const zone = (await Promise.all(roots.map(r => filesUnder(r)))).flat();
     const byRoot = new Set(zone.map(f => `${f.root}:${f.name}`));
     names = zone.filter(f => f.name.startsWith('mp_') && f.name.endsWith('_load') && byRoot.has(`${f.root}:${f.name.slice(0, -5)}`)).map(f => f.name.slice(0, -5));

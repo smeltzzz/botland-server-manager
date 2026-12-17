@@ -239,7 +239,7 @@ function elevationPaths(args) {
   const encoded = command.match(/'-EncodedCommand','([^']+)'/)[1];
   const script = Buffer.from(encoded, 'base64').toString('utf16le');
   const [, permit, started] = script.match(/File\]::Move\('([^']+)', '([^']+)'\)/);
-  const resultFile = script.match(/Set-Content -LiteralPath '([^']+)'/)[1];
+  const resultFile = script.match(/File\]::Open\('([^']+)', \[System\.IO\.FileMode\]::CreateNew/)[1];
   return { script, permit, started, resultFile, workspace: path.dirname(resultFile) };
 }
 const timeout = () => Object.assign(new Error('synthetic timeout'), { killed: true, signal: 'SIGTERM' });

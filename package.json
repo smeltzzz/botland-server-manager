@@ -1,6 +1,6 @@
 {
   "name": "botland-server-manager",
-  "version": "1.2.41",
+  "version": "1.2.42",
   "private": true,
   "description": "A local desktop manager for Call of Duty bot servers",
   "main": "electron/main.cjs",
@@ -32,7 +32,7 @@
     "@vitejs/plugin-react": "^4.5.0",
     "axe-core": "^4.14.1",
     "concurrently": "^9.2.0",
-    "electron": "^45.7.0",
+    "electron": "^45.8.1",
     "electron-builder": "^26.0.12",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.8",
@@ -41,7 +41,7 @@
     "subset-font": "^2.9.0",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.74.0",
-    "vite": "^6.3.0",
+    "vite": "^6.4.6",
     "wait-on": "^8.0.3"
   },
   "overrides": {

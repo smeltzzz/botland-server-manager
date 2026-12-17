@@ -5,7 +5,17 @@ const { profileFor } = require('./profiles.cjs');
 const MAX_ARTWORK_BYTES = 6_000_000;
 
 // Images are loaded from the user's own Steam cache, never shipped with the app.
+// Primary AppIDs are kept for compatibility; steamAppIds includes both
+// Multiplayer and Singleplayer Steam AppIDs because Call of Duty splits them.
 const appIds = { cod4: '7940', waw: '10090', mw2: '10180', bo1: '42700', mw3: '42690', bo2: '202970' };
+const steamAppIds = {
+  cod4: ['7940'],
+  waw: ['10090'],
+  mw2: ['10190', '10180'],
+  bo1: ['42710', '42700'],
+  mw3: ['42690', '42680', '42750'],
+  bo2: ['202990', '202970'],
+};
 // Server cards and the game page header are both wide banners, so the "cover"
 // uses Steam's wide hero art (falling back to the store header) rather than the
 // tall 600x900 box art, which crops badly in a short, wide card. The logo is a
@@ -57,22 +67,27 @@ async function findArtwork(id, kind, override, extraRoots = []) {
     if (image) return image;
   }
   // The Steam install found by detection comes first; within one cache, the
-  // best-suited image name wins over its fallbacks.
+  // best-suited image name wins over its fallbacks. Check the primary artwork
+  // AppID first (Steam store assets usually live under the base/SP AppID), then
+  // fall back to alternate MP/dedicated AppIDs for multiplayer-only installs.
+  const candidateIds = [...new Set([appIds[id], ...(steamAppIds[id] || [])])];
   for (const root of cacheRoots(extraRoots)) {
-    const folder = path.join(root, appIds[id]);
-    for (const name of fileNames[kind]) {
-      const image = await imageMeta(path.join(folder, name));
-      if (image) return image;
-      // Newer Steam clients keep each image in a hashed subfolder of the app folder.
-      let entries = [];
-      try { entries = await fs.readdir(folder, { withFileTypes: true }); } catch { /* No cache for this app. */ }
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const nested = await imageMeta(path.join(folder, entry.name, name));
-        if (nested) return nested;
+    for (const appId of candidateIds) {
+      const folder = path.join(root, appId);
+      for (const name of fileNames[kind]) {
+        const image = await imageMeta(path.join(folder, name));
+        if (image) return image;
+        // Newer Steam clients keep each image in a hashed subfolder of the app folder.
+        let entries = [];
+        try { entries = await fs.readdir(folder, { withFileTypes: true }); } catch { /* No cache for this app. */ }
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          const nested = await imageMeta(path.join(folder, entry.name, name));
+          if (nested) return nested;
+        }
       }
     }
   }
   return null;
 }
-module.exports = { findArtwork, imageMeta, mimeFor, cacheRoots, appIds, fileNames, MAX_ARTWORK_BYTES };
+module.exports = { findArtwork, imageMeta, mimeFor, cacheRoots, appIds, steamAppIds, fileNames, MAX_ARTWORK_BYTES };

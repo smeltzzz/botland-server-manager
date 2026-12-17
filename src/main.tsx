@@ -1,15 +1,16 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { t } from './i18n';
 import './styles.css';
 
 function StartupError({ detail }: { detail: string }) {
   return (
     <div className="loading-screen startup-error" role="alert">
       <div className="brand-symbol"><span /><span /><span /></div>
-      <strong>botLANd could not connect to its desktop process.</strong>
+      <strong>{t('botLANd could not connect to its desktop process.')}</strong>
       <p>{detail}</p>
-      <p>Close this window and reopen botLANd. If the problem continues, reinstall the app.</p>
+      <p>{t('Close this window and reopen botLANd. If the problem continues, reinstall the app.')}</p>
     </div>
   );
 }
@@ -40,11 +41,11 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
     return (
       <div className="loading-screen startup-error" role="alert">
         <div className="brand-symbol"><span /><span /><span /></div>
-        <strong>botLANd hit an unexpected interface error.</strong>
-        <p>Your servers are unaffected: a running server keeps running, and no configuration was written.</p>
+        <strong>{t('botLANd hit an unexpected interface error.')}</strong>
+        <p>{t('Your servers are unaffected: a running server keeps running, and no configuration was written.')}</p>
         <p>{detail}</p>
-        <p>Reload the interface to continue. If it happens again, copy diagnostics from the dashboard afterward and report the message above.</p>
-        <button className="button primary-button" onClick={() => window.location.reload()}>Reload interface</button>
+        <p>{t('Reload the interface to continue. If it happens again, copy diagnostics from the dashboard afterward and report the message above.')}</p>
+        <button className="button primary-button" onClick={() => window.location.reload()}>{t('Reload interface')}</button>
       </div>
     );
   }
@@ -58,11 +59,11 @@ async function mount() {
         const { createDemoManager } = await import('./demo');
         window.manager = createDemoManager();
       } catch {
-        renderStartupError('The browser preview could not be loaded.');
+        renderStartupError(t('The browser preview could not be loaded.'));
         return;
       }
     } else {
-      renderStartupError('The secure bridge to the local server manager did not load.');
+      renderStartupError(t('The secure bridge to the local server manager did not load.'));
       return;
     }
   }
@@ -70,4 +71,4 @@ async function mount() {
     <React.StrictMode><ErrorBoundary><App /></ErrorBoundary></React.StrictMode>,
   );
 }
-void mount().catch(() => renderStartupError('The application could not start.'));
+void mount().catch(() => renderStartupError(t('The application could not start.')));

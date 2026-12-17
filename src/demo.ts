@@ -25,7 +25,7 @@ const fakeKeyPresence = new Set<GameId>(['bo1']);
 const configured = new Set<GameId>(['cod4', 'bo1']);
 const plutoniumGames = new Set<GameId>(['waw', 'bo1', 'mw3', 'bo2']);
 const installedEngines = new Set<GameId>(['cod4']);
-const snapshot: Snapshot = { locale: 'en', plutonium: { available: true, installed: true, updating: false, lastUpdated: '2026-11-09T18:00:00.000Z', error: null }, updatesEnabled: true, updates: { cod4: { status: 'current', latest: { tag: 'v2.1.0' }, updateAvailable: true } }, games: definitions.map(([id, title, short, subtitle, family, engine, port]) => ({
+const snapshot: Snapshot = { locale: 'en', minimizeToTray: false, crashNotifications: false, plutonium: { available: true, installed: true, updating: false, lastUpdated: '2026-11-09T18:00:00.000Z', error: null }, updatesEnabled: true, updates: { cod4: { status: 'current', latest: { tag: 'v2.1.0' }, verified: true, updateAvailable: true } }, games: definitions.map(([id, title, short, subtitle, family, engine, port]) => ({
   ...base, id, title, short, subtitle, family, engine, modBusy: false, engineBusy: false, config: { ...base.config },
   installed: detected.has(id), pathSource: detected.has(id) ? 'steam' : 'none',
   keyStatus: id === 'cod4' || id === 'mw2' ? 'not-required' : fakeKeyPresence.has(id) ? 'stored' : 'missing',
@@ -59,7 +59,7 @@ function demoConnect(game: Game) {
   const port = game.options.port;
   const candidates = [{ adapter: 'Home Wi-Fi', address: '192.168.1.24', scope: 'private', label: 'Local network', connectAddress: `192.168.1.24:${port}` }];
   if (game.id === 'cod4') candidates.push({ adapter: 'Demo VPN', address: '10.8.0.5', scope: 'private', label: 'VPN network', connectAddress: `10.8.0.5:${port}` });
-  game.connect = { primaryAddress: candidates.length === 1 ? candidates[0].address : null, ambiguous: candidates.length > 1, candidates };
+  game.connect = { primaryAddress: candidates.length === 1 ? candidates[0].connectAddress : null, ambiguous: candidates.length > 1, candidates };
 }
 const botRepos: Record<GameId, string> = { cod4: 'iw3', waw: 't4', mw2: 'iw4', bo1: 't5', mw3: 'iw5', bo2: 't6' };
 const demoModeValues = new Map<string, Record<string, string>>();
@@ -71,7 +71,7 @@ const demoManifest = (id: GameId, ref: string, channel: 'stable' | 'development'
 const botStatuses: Record<GameId, BotStatus> = Object.fromEntries(definitions.map(([id]) => [id, {
   state: id === 'cod4' ? 'installed' : id === 'bo1' ? 'unknown' : 'not-installed', targetPath: '',
   manifest: id === 'cod4' ? demoManifest(id, 'v2.0.0') : null,
-  channel: 'stable', source: { supported: true, ref: 'v2.1.0', notes: 'Demo release summary. No download occurs in browser preview.', status: 'Sample release available' },
+  channel: 'stable', source: { supported: true, verified: true, installable: true, pinnedRef: 'v2.1.0', ref: 'v2.1.0', notes: 'Demo release summary. No download occurs in browser preview.', status: 'Sample release available' },
 }])) as Record<GameId, BotStatus>;
 // Derive the checklist flags and blockers the same way the real preflight does.
 function readiness(game: Game) {
@@ -180,12 +180,14 @@ export function createDemoManager(): ManagerApi {
     },
     checkBotUpdates: async () => { snapshot.updates.cod4 = { status: 'current', latest: { tag: 'v2.1.0' }, updateAvailable: botStatuses.cod4.manifest?.ref !== 'v2.1.0' }; emit(); },
     setUpdateChecks: async enabled => { snapshot.updatesEnabled = enabled; emit(); },
+    setMinimizeToTray: async enabled => { snapshot.minimizeToTray = enabled; emit(); },
+    setCrashNotifications: async enabled => { snapshot.crashNotifications = enabled; emit(); },
     saveKey: async (id, key) => { if (!key.trim()) throw new Error('A key is required.'); fakeKeyPresence.add(id); updateDemoReadiness(id); },
     removeKey: async id => { fakeKeyPresence.delete(id); updateDemoReadiness(id); },
     resetKeyStore: async () => false,
     updatePlutonium: async () => { snapshot.plutonium = { ...snapshot.plutonium, installed: true, updating: false, lastUpdated: new Date().toISOString(), error: null }; snapshot.games.forEach(readiness); emit(); return true; },
     updateEngine: async id => { const game = find(id); if ((id !== 'cod4' && id !== 'mw2') || !game.installed || game.status !== 'stopped') throw new Error('Choose an installed game folder and stop the server first.'); game.engineBusy = true; emit(); installedEngines.add(id); game.engineBusy = false; updateDemoReadiness(id); return true; },
-    openKeyPage: async () => {}, openEngineGuide: async () => {}, openConfig: async () => false,
+    openKeyPage: async () => {}, openEngineGuide: async () => {}, openReleases: async () => {}, openConfig: async () => false,
     document: async (id, target, mode) => demoDocument(id, target, mode),
     previewSettings: async (id, target, mode, values) => ({ token: '0'.repeat(64), changed: true, changes: Object.entries(values).map(([key, after]) => ({ key, label: key, before: demoDocument(id, target, mode).values[key] ?? '(not set)', after, duplicates: 1 })) }),
     commitSettings: async (id, target, mode, values) => {
@@ -194,12 +196,30 @@ export function createDemoManager(): ManagerApi {
       emit();
       return demoDocument(id, target, mode);
     },
-    openDocs: async () => {}, chooseArtwork: async () => false, resetArtwork: async () => true, openDocument: async () => false,
+    openDocs: async () => {}, chooseArtwork: async () => false, resetArtwork: async () => true, openDocument: async () => false, revealDocument: async () => false,
+    sendConsoleCommand: async (id, command) => {
+      const game = find(id);
+      if (id !== 'cod4' || game.status !== 'running') throw new Error('Start the CoD4 server before sending console commands.');
+      const entry: LogEntry = { at: new Date().toISOString(), level: 'info', source: 'manager', message: `> ${command.trim()}` };
+      (demoLogs[id] ||= []).push(entry);
+      subscribers.forEach(listener => listener({ type: 'log', id, entry }));
+      return true;
+    },
+    queryServer: async id => {
+      const game = find(id);
+      if (game.status !== 'running') return null;
+      return { mapname: game.options.selectedMaps[0] || 'mp_crash', gametype: game.options.mode, clients: Number(game.config.bots_manage_fill || 14), maxClients: Number(game.config.sv_maxclients || 18), hostname: game.config.sv_hostname || game.title, queriedAt: new Date().toISOString() };
+    },
     firewallStatus: async id => {
       const port = find(id).activePort ?? find(id).options.port;
       const rule = firewallRules[id];
       return { name: `botLANd ${find(id).short} UDP`, port, state: !rule ? 'missing' : rule.port === port ? rule.scope : 'drift', ...(rule ? { managed: true } : {}) };
     },
+    firewallStatusAll: async () => Object.fromEntries(definitions.map(([id]) => {
+      const port = find(id).activePort ?? find(id).options.port;
+      const rule = firewallRules[id];
+      return [id, { name: `botLANd ${find(id).short} UDP`, port, state: !rule ? 'missing' : rule.port === port ? rule.scope : 'drift', ...(rule ? { managed: true } : {}) }];
+    })),
     firewallApply: async id => {
       const game = find(id);
       const scope = id === 'bo1' || !game.options.lan ? 'any' : 'lan';

@@ -27,7 +27,7 @@ const botFields = [
   f('bots_skill', D, 'Bot skill', 'select', { games: extended, choices: choice([['0', 'Random'], ['1', 'Easiest'], ['2', 'Easy'], ['3', 'Moderate'], ['4', 'Normal'], ['5', 'Challenging'], ['6', 'Hard'], ['7', 'Hardest'], ['8', 'Custom team mix'], ['9', 'Fully randomized']]), default: '0' }),
   f('bots_skill', D, 'Bot skill', 'select', { games: ['bo2'], choices: choice([['0', 'Easy'], ['1', 'Normal'], ['2', 'Hard'], ['3', 'Hardest']]), default: '0', hint: 'Black Ops II uses its own 0–3 scale.' }),
   f('bot_difficulty', D, 'Native bot difficulty', 'select', { games: ['bo1'], choices: choice([['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard'], ['veteran', 'Veteran']]), default: 'normal', hint: 'Black Ops native difficulty; not a T5 Bot Warfare DVAR.' }),
-  ...['axis_hard', 'axis_med', 'allies_hard', 'allies_med'].map(name => f(`bots_skill_${name}`, D, `${name.replaceAll('_', ' ')} bots`, 'integer', { games: extended, min: 0, max: 64, default: '0', dependsOn: { key: 'bots_skill', value: '8' } })),
+  ...[['axis_hard', 'Axis hard bots'], ['axis_med', 'Axis medium bots'], ['allies_hard', 'Allies hard bots'], ['allies_med', 'Allies medium bots']].map(([name, label]) => f(`bots_skill_${name}`, D, label, 'integer', { games: extended, min: 0, max: 64, default: '0', dependsOn: { key: 'bots_skill', value: '8' } })),
   f('bots_skill_min', D, 'Minimum bot skill', 'integer', { games: extended, min: 1, max: 7, default: '1' }),
   f('bots_skill_max', D, 'Maximum bot skill', 'integer', { games: extended, min: 1, max: 7, default: '7' }),
   f('bots_loadout_rank', L, 'Bot rank', 'integer', { games: all, min: -1, max: 80, default: '-1', hint: '-1 average player rank; 0 randomized.' }),
@@ -35,9 +35,22 @@ const botFields = [
   f('bots_loadout_codpoints', L, 'Bot CoD points', 'integer', { games: ['bo1'], min: -1, max: 1000000, default: '-1' }),
   f('bots_loadout_reasonable', L, 'Prefer reasonable loadouts', 'select', { games: notT6, choices: toggle, default: '0' }),
   f('bots_loadout_allow_op', L, 'Allow powerful loadouts', 'select', { games: notT6, choices: toggle, default: '1' }),
-  ...['move', 'knife', 'fire', 'nade', 'obj', 'camp', 'target_other', 'killstreak', 'ads', 'aim', 'jumpdrop', 'take_carepackages'].map(name => {
+  ...([
+    ['move', 'Move around map'],
+    ['knife', 'Use melee attacks'],
+    ['fire', 'Fire weapons'],
+    ['nade', 'Throw grenades'],
+    ['obj', 'Play objectives'],
+    ['camp', 'Hold positions (camp)'],
+    ['target_other', 'Target equipment & vehicles'],
+    ['killstreak', 'Use killstreaks'],
+    ['ads', 'Aim down sights (ADS)'],
+    ['aim', 'Aim at enemies'],
+    ['jumpdrop', 'Jump-shot & drop-shot'],
+    ['take_carepackages', 'Capture care packages'],
+  ]).map(([name, label]) => {
     const support = name === 'nade' || name === 'aim' ? all : name === 'jumpdrop' ? [...extended, 'bo2'] : name === 'take_carepackages' ? ['mw2', 'mw3', 'bo1'] : name === 'ads' ? extended : notT6;
-    return f(`bots_play_${name}`, P, `Bots can ${name.replaceAll('_', ' ')}`, 'select', { games: support, choices: toggle, default: '1' });
+    return f(`bots_play_${name}`, P, label, 'select', { games: support, choices: toggle, default: '1' });
   }),
   f('bots_main_firstIsHost', H, 'First player gets host controls', 'select', { games: ['cod4'], choices: toggle, default: '1', hint: 'IW3 upstream defaults this on. Disable it on public servers.' }),
   f('bots_main_firstIsHost', H, 'First player gets host controls', 'select', { games: ['waw', 'mw2', 'mw3'], choices: toggle, default: '0', hint: 'Disable it on public servers.' }),

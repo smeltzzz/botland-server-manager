@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { appIds } = require('./artwork.cjs');
+const { appIds, steamAppIds } = require('./artwork.cjs');
 const { order, profileFor, bootstrapPath } = require('./profiles.cjs');
 
 const steamKey = 'HKCU\\Software\\Valve\\Steam';
@@ -155,15 +155,17 @@ async function inspectGameFolder(id, folder, { bootstrapperPath = bootstrapPath(
 
 /** Manifest + MP files must agree; libraryfolders `apps` hints alone are not evidence. */
 async function steamGame(id, libraries, options) {
-  const appId = appIds[id];
+  const candidates = steamAppIds[id] || [appIds[id]];
   for (const library of libraries) {
-    const manifest = await readVdf(path.join(library, 'steamapps', `appmanifest_${appId}.acf`));
-    const state = field(manifest, 'AppState');
-    if (!state || String(field(state, 'appid')) !== appId) continue;
-    const folder = field(state, 'installdir');
-    if (!safeInstallDir(folder)) continue;
-    const result = await inspectGameFolder(id, path.join(library, 'steamapps', 'common', folder), options);
-    if (result.installed) return result;
+    for (const appId of candidates) {
+      const manifest = await readVdf(path.join(library, 'steamapps', `appmanifest_${appId}.acf`));
+      const state = field(manifest, 'AppState');
+      if (!state || String(field(state, 'appid')) !== appId) continue;
+      const folder = field(state, 'installdir');
+      if (!safeInstallDir(folder)) continue;
+      const result = await inspectGameFolder(id, path.join(library, 'steamapps', 'common', folder), options);
+      if (result.installed) return result;
+    }
   }
   return inspectGameFolder(id, '', options);
 }

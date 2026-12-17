@@ -47,10 +47,11 @@ export interface Game {
   activePort?: number | null;
 }
 export interface BotManifest { channel: string; ref: string; refType: 'tag' | 'commit'; sha256: string; date: string; repo: string; patches: string[] }
-export interface BotStatus { state: 'installed' | 'unknown' | 'not-installed'; targetPath: string; manifest: BotManifest | null; channel: 'stable' | 'development'; source: { supported: boolean; ref: string | null; notes: string; status: string } }
-export interface BotUpdate { status: string; latest: { tag?: string; commit?: string; developmentCommit?: string | null }; updateAvailable: boolean | null }
+export interface BotStatus { state: 'installed' | 'unknown' | 'not-installed'; targetPath: string; manifest: BotManifest | null; channel: 'stable' | 'development'; source: { supported: boolean; verified?: boolean; installable?: boolean; pinnedRef?: string | null; ref: string | null; notes: string; status: string } }
+export interface BotUpdate { status: string; latest: { tag?: string; commit?: string; developmentCommit?: string | null }; verified?: boolean; updateAvailable: boolean | null }
 export interface PlutoniumStatus { available: boolean; installed: boolean; updating: boolean; lastUpdated: string | null; error: string | null }
-export interface Snapshot { games: Game[]; updatesEnabled: boolean; updates: Partial<Record<GameId, BotUpdate>>; detectError?: string | null; locale?: string; plutonium: PlutoniumStatus }
+export interface ServerLiveInfo { mapname: string | null; gametype: string | null; clients: number | null; maxClients: number | null; hostname: string | null; queriedAt: string }
+export interface Snapshot { games: Game[]; updatesEnabled: boolean; updates: Partial<Record<GameId, BotUpdate>>; detectError?: string | null; locale?: string; minimizeToTray?: boolean; crashNotifications?: boolean; plutonium: PlutoniumStatus }
 export interface MapData { maps: string[]; modes: { value: string; label: string }[] }
 export type ConfigTarget = 'base' | 'mode';
 export interface ConfigField { key: string; sourceKey: string; section: string; label: string; hint?: string; type: 'text' | 'integer' | 'decimal' | 'select'; choices?: { value: string; label: string }[]; min?: number; max?: number; maxLength?: number; default?: string; presentOnly?: boolean; allowEmpty?: boolean; dependsOn?: { key: string; value: string } }
@@ -92,6 +93,8 @@ export interface ManagerApi {
   checkBotUpdates(): Promise<void>;
   setUpdateChecks(enabled: boolean): Promise<void>;
   setLocale(locale: string): Promise<void>;
+  setMinimizeToTray(enabled: boolean): Promise<void>;
+  setCrashNotifications(enabled: boolean): Promise<void>;
   saveKey(id: GameId, key: string): Promise<void>;
   removeKey(id: GameId): Promise<void>;
   /** Sets a damaged keys.json aside (kept, not deleted). Resolves false when the file was readable. */
@@ -100,18 +103,23 @@ export interface ManagerApi {
   updateEngine(id: 'cod4' | 'mw2'): Promise<boolean>;
   openKeyPage(): Promise<void>;
   openEngineGuide(id: GameId): Promise<void>;
+  openReleases(): Promise<void>;
   document(id: GameId, target: ConfigTarget, mode?: string): Promise<ConfigDocument>;
   previewSettings(id: GameId, target: ConfigTarget, mode: string, values: Record<string, string>, expectedPath?: string): Promise<ConfigPreview>;
   commitSettings(id: GameId, target: ConfigTarget, mode: string, values: Record<string, string>, token: string, expectedPath?: string): Promise<ConfigDocument>;
   firewallStatus(id: GameId): Promise<FirewallStatus>;
+  firewallStatusAll(): Promise<Partial<Record<GameId, FirewallStatus>>>;
   firewallApply(id: GameId): Promise<FirewallStatus>;
   firewallRemove(id: GameId): Promise<FirewallStatus>;
   openDocs(id: GameId): Promise<void>;
   chooseArtwork(id: GameId, kind: 'hero' | 'cover'): Promise<boolean>;
   resetArtwork(id: GameId, kind: 'hero' | 'cover'): Promise<boolean>;
   openDocument(id: GameId, target: ConfigTarget, mode: string): Promise<boolean>;
+  revealDocument(id: GameId, target: ConfigTarget, mode?: string): Promise<boolean>;
   saveOptions(id: GameId, values: { port?: number; mode?: string; shuffle?: boolean; selectedMaps?: string[]; lan?: boolean }): Promise<void>;
   openConfig(id: GameId): Promise<boolean>;
+  sendConsoleCommand(id: GameId, command: string): Promise<boolean>;
+  queryServer(id: GameId): Promise<ServerLiveInfo | null>;
   subscribe(listener: (event: ManagerEvent) => void): () => void;
 }
 declare global { interface Window { manager: ManagerApi } }

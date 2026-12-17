@@ -188,6 +188,7 @@ app.whenReady().then(async () => {
         return copyResult;
       case 'openLogs': return false;
       case 'getLogs': return structuredClone(smokeLogs[payload.id] || []);
+      case 'queryServer': return null;
       case 'maps':
         if (failMapsOnce) { failMapsOnce = false; throw new Error('Synthetic map scan failure.'); }
         return { maps: mapInventory.slice(0, mapsVersion), modes: [{ value: 'dom', label: 'Domination' }] };
@@ -1242,25 +1243,26 @@ async function verifyRestartLiveRegion(win) {
 }
 
 async function verifyStreamedConsole(win) {
-  const history = Array.from({ length: 120 }, (_, index) => logFixture(index));
+  const limit = 500;
+  const history = Array.from({ length: limit }, (_, index) => logFixture(index));
   const next = index => logFixture(index);
   reseedLogs(win, history);
-  await waitForCondition(win, "document.querySelectorAll('.console-line').length === 120");
+  await waitForCondition(win, `document.querySelectorAll('.console-line').length === ${limit}`);
   await executeRenderer(win, "document.querySelector('.console-lines').focus()");
   // Same entry in a streamed batch and an overlapping snapshot must render once;
   // a line already queued before a snapshot must not be silently lost either.
-  win.webContents.send('manager:event', { type: 'log', id: 'cod4', entry: next(120) });
-  reseedLogs(win, [...history.slice(1), next(120)]);
-  win.webContents.send('manager:event', { type: 'log', id: 'cod4', entry: next(121) });
-  await waitForCondition(win, "document.querySelector('.console-line:last-child')?.textContent.includes('Synthetic streamed output 121')");
+  win.webContents.send('manager:event', { type: 'log', id: 'cod4', entry: next(limit) });
+  reseedLogs(win, [...history.slice(1), next(limit)]);
+  win.webContents.send('manager:event', { type: 'log', id: 'cod4', entry: next(limit + 1) });
+  await waitForCondition(win, `document.querySelector('.console-line:last-child')?.textContent.includes('Synthetic streamed output ${limit + 1}')`);
   const overlap = await executeRenderer(win, `({
     messages: [...document.querySelectorAll('.console-line > span:last-child')].map(node => node.textContent),
     sources: [...new Set([...document.querySelectorAll('.console-source')].map(node => node.textContent))].sort(),
     focus: document.activeElement === document.querySelector('.console-lines'),
   })`);
-  assert.equal(overlap.messages.length, 120);
-  assert.equal(overlap.messages.filter(message => message === next(120).message).length, 1, 'Snapshot/event overlap must not duplicate log lines');
-  assert.equal(overlap.messages.at(-1), next(121).message);
+  assert.equal(overlap.messages.length, limit);
+  assert.equal(overlap.messages.filter(message => message === next(limit).message).length, 1, 'Snapshot/event overlap must not duplicate log lines');
+  assert.equal(overlap.messages.at(-1), next(limit + 1).message);
   assert.deepEqual(overlap.sources, ['g_log', 'manager', 'stderr', 'stdout']);
   assert.equal(overlap.focus, true, 'Streaming output must not steal console keyboard focus');
   const openLogs = "[...document.querySelectorAll('.console-actions button')].find(button => button.textContent.trim() === 'Open logs')";
@@ -1269,13 +1271,13 @@ async function verifyStreamedConsole(win) {
   await executeRenderer(win, "[...document.querySelectorAll('.console-actions button')].find(button => button.textContent.trim() === 'Pause').click()");
   await waitFor(win, '.console-paused');
   const paused = await executeRenderer(win, "document.querySelector('.console-lines').textContent");
-  win.webContents.send('manager:event', { type: 'log', id: 'cod4', entry: next(122) });
-  win.webContents.send('manager:event', { type: 'log', id: 'cod4', entry: next(123) });
-  reseedLogs(win, [...history.slice(4), next(120), next(121), next(122), next(123)]);
+  win.webContents.send('manager:event', { type: 'log', id: 'cod4', entry: next(limit + 2) });
+  win.webContents.send('manager:event', { type: 'log', id: 'cod4', entry: next(limit + 3) });
+  reseedLogs(win, [...history.slice(4), next(limit), next(limit + 1), next(limit + 2), next(limit + 3)]);
   await waitForCondition(win, "/2 new lines buffered/.test(document.querySelector('.console-paused')?.textContent || '')");
-  assert.equal(await executeRenderer(win, "document.querySelector('.console-lines').textContent"), paused, 'Pause freezes all 120 retained history lines while new output arrives');
+  assert.equal(await executeRenderer(win, "document.querySelector('.console-lines').textContent"), paused, 'Pause freezes all retained history lines while new output arrives');
   await executeRenderer(win, "[...document.querySelectorAll('.console-actions button')].find(button => /^Resume/.test(button.textContent.trim())).click()");
-  await waitForCondition(win, "document.querySelector('.console-line:last-child')?.textContent.includes('Synthetic streamed output 123')");
+  await waitForCondition(win, `document.querySelector('.console-line:last-child')?.textContent.includes('Synthetic streamed output ${limit + 3}')`);
   await executeRenderer(win, "(() => { const log = document.querySelector('.console-lines'); log.focus(); log.scrollTop = 0; log.dispatchEvent(new Event('scroll')); })()");
   const jump = "[...document.querySelectorAll('.console-actions button')].find(button => button.textContent.trim() === 'Jump to latest')";
   await waitForCondition(win, `!(${jump})?.disabled`);
@@ -1294,7 +1296,7 @@ async function verifyStreamedConsole(win) {
   copyResult = true;
   await executeRenderer(win, `(${copy}).click()`);
   await waitForCondition(win, `(${copy})?.textContent.trim() === 'Copied'`);
-  assert.match(lastCopiedText, /Synthetic streamed output 123/);
+  assert.match(lastCopiedText, new RegExp(`Synthetic streamed output ${limit + 3}`));
   assert.match(lastCopiedText, /stdout|stderr|g_log/);
   const huge = Array.from({ length: 120 }, (_, index) => logFixture(500 + index, `Oversize output ${index} ${'x'.repeat(1900)}`));
   reseedLogs(win, huge);

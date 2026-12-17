@@ -1,6 +1,6 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeImage, protocol, safeStorage, screen, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, nativeTheme, protocol, safeStorage, screen, session, shell } = require('electron');
 const { ServerManager } = require('./manager.cjs');
 const { KeyStore } = require('./key-store.cjs');
 const { BotWarfareSource } = require('./botwarfare-source.cjs');
@@ -72,12 +72,100 @@ const serveArtwork = createArtworkHandler({ getManager: () => manager, cache: ar
 let window;
 /** @type {ServerManager | undefined} */
 let manager;
+/** @type {import('electron').Tray | null} */
+let tray = null;
+let liveOverlayIcon = null;
 let quitAfterStop = false;
 let stoppingForQuit = false;
 // The renderer reports unsaved configuration or rotation drafts, so a quit can
 // ask about them once, before any server is stopped.
 let rendererDirty = false;
 let discardConfirmed = false;
+
+// Keep Windows native title bars and dialogs aligned with the dark UI, while
+// yielding to Windows High Contrast / Contrast Themes whenever active.
+function syncNativeTheme() {
+  if (!nativeTheme) return;
+  const highContrast = Boolean(nativeTheme.inForcedColorsMode || nativeTheme.shouldUseHighContrastColors);
+  const desired = highContrast ? 'system' : 'dark';
+  if (nativeTheme.themeSource !== desired) nativeTheme.themeSource = desired;
+}
+
+function liveBadgeIcon() {
+  if (liveOverlayIcon !== null) return liveOverlayIcon;
+  if (typeof nativeImage?.createFromBitmap !== 'function') { liveOverlayIcon = false; return false; }
+  const size = 16;
+  const buf = Buffer.alloc(size * size * 4);
+  const center = (size - 1) / 2;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dist = Math.hypot(x - center, y - center);
+      const offset = (y * size + x) * 4;
+      if (dist <= 5.5) { buf[offset] = 0x10; buf[offset + 1] = 0xad; buf[offset + 2] = 0x01; buf[offset + 3] = 0xff; } // BGRA green
+      else if (dist <= 7) { buf[offset] = 0x19; buf[offset + 1] = 0x1a; buf[offset + 2] = 0x1b; buf[offset + 3] = 0xff; } // dark ring
+    }
+  }
+  liveOverlayIcon = nativeImage.createFromBitmap(buf, { width: size, height: size });
+  return liveOverlayIcon;
+}
+
+function destroyTray() {
+  if (!tray) return;
+  try { tray.destroy(); } catch { /* Best effort. */ }
+  tray = null;
+}
+
+function syncDesktopSignals(snapshot) {
+  if (!window || window.isDestroyed()) return;
+  const games = Array.isArray(snapshot?.games) ? snapshot.games : [];
+  const running = games.filter(item => item.status === 'running');
+  const busy = Boolean(manager?.hasModWork?.());
+  try { window.setProgressBar?.(busy ? 2 : -1); } catch { /* Progress bar is best effort. */ }
+  if (process.platform === 'win32' && typeof window.setOverlayIcon === 'function') {
+    try {
+      const badge = running.length ? liveBadgeIcon() : null;
+      window.setOverlayIcon(badge || null, running.length ? `${running.length} server${running.length === 1 ? '' : 's'} running` : '');
+    } catch { /* Overlay icon is best effort. */ }
+  }
+  if (!manager?.data?.minimizeToTray && tray) {
+    if (typeof window.isVisible === 'function' && !window.isVisible()) focusWindow();
+    destroyTray();
+    return;
+  }
+  if (tray) updateTrayMenu(running);
+}
+
+function updateTrayMenu(running = []) {
+  if (!tray) return;
+  const count = running.length;
+  try {
+    tray.setToolTip(count ? `botLANd Server Manager — ${count} server${count === 1 ? '' : 's'} running` : 'botLANd Server Manager');
+    if (typeof Menu?.buildFromTemplate === 'function') {
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: 'Show botLANd', click: () => focusWindow() },
+        ...(count ? [{ type: 'separator' }, ...running.map(item => ({ label: `${item.short}: Running (UDP ${item.activePort ?? item.options?.port ?? ''})`, enabled: false }))] : []),
+        { type: 'separator' },
+        ...(count ? [{ label: 'Stop all servers', click: () => { manager?.stopAll?.().then(() => manager?.cancelShutdown?.()).catch(() => {}); } }] : []),
+        { label: 'Quit botLANd', click: () => { focusWindow(); app.quit(); } },
+      ]));
+    }
+  } catch { /* Tray menu is best effort. */ }
+}
+
+function ensureTray() {
+  if (tray || typeof Tray !== 'function') return Boolean(tray);
+  try {
+    tray = new Tray(path.join(__dirname, '..', 'build', 'icon.png'));
+    tray.on('click', () => focusWindow());
+    tray.on('double-click', () => focusWindow());
+    updateTrayMenu([...(manager?.instances?.entries() || [])].filter(([, inst]) => inst?.status === 'running')
+      .map(([id, inst]) => ({ short: profileFor(id).short, activePort: inst.activePort })));
+    return true;
+  } catch {
+    tray = null;
+    return false;
+  }
+}
 
 async function createWindow() {
   // The product name controls Electron's userData folder. Preserve existing
@@ -94,7 +182,8 @@ async function createWindow() {
     try { if (window && !window.isDestroyed()) window.webContents.send('manager:event', data); } catch { /* Renderer unavailable. */ }
     // A server that dies (or gives up restarting) while the app is in the
     // background should still get the user's attention.
-    if (data?.type === 'attention') requestAttention();
+    if (data?.type === 'attention') requestAttention(data.id, data.reason);
+    if (data?.type === 'state') syncDesktopSignals(data.snapshot);
   }, { keyStore: new KeyStore(path.join(app.getPath('userData'), 'keys.json'), safeStorage),
     modSource, modInstaller, sessionLogs: new SessionLogs({ userData: app.getPath('userData') }),
     plutonium: new PlutoniumUpdater({ userData: app.getPath('userData') }),
@@ -108,8 +197,10 @@ async function createWindow() {
       });
       return response === 1;
     } }) });
+  syncNativeTheme();
+  nativeTheme?.on?.('updated', syncNativeTheme);
   const recoveredSettings = await manager.initialize();
-  await manager.rescanInstallations();
+  await manager.rescanInstallations({ broadcast: false });
   const stateFile = path.join(app.getPath('userData'), 'window-state.json');
   const restored = readWindowState(stateFile, typeof screen?.getAllDisplays === 'function' ? screen.getAllDisplays() : []);
   window = new BrowserWindow({
@@ -120,13 +211,24 @@ async function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   if (restored.maximized) window.maximize();
-  trackWindowState(window, stateFile);
+  const windowState = trackWindowState(window, stateFile);
   window.once('ready-to-show', () => window.show());
   // A taskbar flash asks for attention; a focused window does not need it.
   window.on('focus', () => { try { window.flashFrame(false); } catch { /* Frames may be unavailable. */ } });
+  window.on('minimize', event => {
+    if (manager?.data?.minimizeToTray && manager?.hasRunning?.() && ensureTray()) {
+      event.preventDefault();
+      window.hide?.();
+    }
+  });
   window.on('close', event => {
     if (quitAfterStop) return;
     if (stoppingForQuit || quitPromptOpen) { event.preventDefault(); return; }
+    if (manager?.data?.minimizeToTray && manager?.hasRunning?.() && ensureTray()) {
+      event.preventDefault();
+      window.hide?.();
+      return;
+    }
     if (!needsQuitPrompt()) return;
     event.preventDefault();
     requestQuit();
@@ -148,7 +250,13 @@ async function createWindow() {
     const current = window.webContents.getZoomFactor();
     const next = delta === 0 ? 1 : Math.min(3, Math.max(0.5, Math.round((current + delta) * 100) / 100));
     window.webContents.setZoomFactor(next);
+    windowState?.schedule?.();
   };
+  if (typeof restored.zoomFactor === 'number' && restored.zoomFactor !== 1) {
+    window.webContents.on('did-finish-load', () => {
+      try { window?.webContents?.setZoomFactor?.(restored.zoomFactor); } catch { /* Zoom restore is best effort. */ }
+    });
+  }
   window.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || input.alt || !(input.control || input.meta)) return;
     if (input.key === '+' || input.key === '=' || input.key === 'Add') { event.preventDefault(); setZoom(0.1); }
@@ -209,16 +317,28 @@ app.on('web-contents-created', (_event, contents) => {
 
 function focusWindow() {
   if (!window || window.isDestroyed()) return;
-  if (window.isMinimized()) window.restore();
-  window.focus();
+  if (typeof window.isVisible === 'function' && !window.isVisible()) window.show?.();
+  if (window.isMinimized?.()) window.restore?.();
+  window.focus?.();
 }
 
 // Flash the taskbar button (Windows) when a managed server needs attention and
 // the window is not focused. A focused window is already showing the change.
-function requestAttention() {
+function requestAttention(id, reason) {
   if (!window || window.isDestroyed()) return;
   if (typeof window.isFocused === 'function' && window.isFocused()) return;
   try { window.flashFrame?.(true); } catch { /* A frame flash is best effort. */ }
+  if (manager?.data?.crashNotifications && typeof Notification === 'function' && Notification.isSupported?.()) {
+    try {
+      const name = id ? profileFor(id).short : 'Server';
+      const body = reason === 'restart-stopped'
+        ? `Automatic restart stopped for ${name} after repeated crashes.`
+        : `${name} server exited unexpectedly.`;
+      const notice = new Notification({ title: 'botLANd Server Manager', body });
+      notice.on('click', () => focusWindow());
+      notice.show();
+    } catch { /* Notifications are best effort. */ }
+  }
 }
 
 // A second copy would manage the same servers and overwrite the same rotation
@@ -290,6 +410,7 @@ if (primaryInstance) app.whenReady().then(() => {
       case 'restoreConfigBackup': return manager.restoreConfigBackup(id, payload.target, payload.mode, payload.backupId, payload.token);
       case 'pruneConfigBackups': return manager.pruneConfigBackups(id, payload.target, payload.mode, payload.ids);
       case 'firewallStatus': return manager.firewallStatus(id);
+      case 'firewallStatusAll': return manager.firewallStatusAll();
       case 'firewallApply': return manager.firewallApply(id);
       case 'firewallRemove': return manager.firewallRemove(id);
       case 'openDocs': {
@@ -305,6 +426,17 @@ if (primaryInstance) app.whenReady().then(() => {
         if (error) throw new Error(error);
         return true;
       }
+      case 'revealDocument': {
+        const { file } = await manager.configTarget(id, payload.target, payload.mode, { forBackup: true });
+        try {
+          await fs.access(file);
+          shell.showItemInFolder(file);
+        } catch {
+          const error = await shell.openPath(path.dirname(file));
+          if (error) throw new Error(error);
+        }
+        return true;
+      }
       case 'chooseFolder': return manager.chooseFolder(id, window, dialog);
       case 'rescanInstallations': return manager.rescanInstallations();
       case 'useDetectedFolder': return manager.useDetectedFolder(id);
@@ -318,6 +450,8 @@ if (primaryInstance) app.whenReady().then(() => {
         return manager.setLocale(payload.locale);
       }
       case 'setUpdateChecks': return manager.setUpdateChecks(payload.enabled);
+      case 'setMinimizeToTray': return manager.setMinimizeToTray(payload.enabled);
+      case 'setCrashNotifications': return manager.setCrashNotifications(payload.enabled);
       case 'saveKey': return manager.saveKey(id, payload.key);
       case 'removeKey': return manager.removeKey(id);
       case 'resetKeyStore': return manager.resetKeyStore();
@@ -328,14 +462,17 @@ if (primaryInstance) app.whenReady().then(() => {
       }
       case 'openKeyPage': return shell.openExternal('https://platform.plutonium.pw/serverkeys/');
       case 'openEngineGuide': return shell.openExternal(engineGuides[profileFor(id).id]);
+      case 'openReleases': return shell.openExternal('https://github.com/smeltzzz/botland-server-manager/releases/latest');
       case 'openConfig': {
-        const profile = profileFor(id);
-        const gamePath = await manager.gamePath(id);
-        if (!gamePath) throw new Error('Game folder not found.');
-        const error = await shell.openPath(path.join(gamePath, profile.config));
+        const { file } = await manager.configTarget(id, 'base');
+        const stat = await fs.lstat(file);
+        if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Config file not found.');
+        const error = await shell.openPath(file);
         if (error) throw new Error(error);
         return true;
       }
+      case 'sendConsoleCommand': return manager.sendConsoleCommand(id, payload.command);
+      case 'queryServer': return manager.queryServer(id);
       default: throw new Error('Unknown action.');
     }
   });
@@ -388,6 +525,7 @@ async function finishQuit() {
       return;
     }
     stoppingForQuit = false;
+    destroyTray();
     quitAfterStop = true;
     app.quit();
   } catch (error) {

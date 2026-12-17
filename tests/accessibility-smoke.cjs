@@ -111,7 +111,7 @@ async function auditReflow(win, name, axeSource, page) {
 }
 async function capture(win, filename) {
   if (!captures) return;
-  await executeRenderer(win, "document.querySelector('.main-pane').scrollTo(0, 0)");
+  await executeRenderer(win, "new Promise(resolve => { window.scrollTo(0, 0); document.querySelector('.main-pane')?.scrollTo(0, 0); requestAnimationFrame(() => requestAnimationFrame(resolve)); })");
   await fs.writeFile(path.join(root, 'docs', 'images', filename), (await win.capturePage()).toPNG());
 }
 async function verifySchemaControls(win, game, target, mode, variant) {

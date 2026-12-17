@@ -46,21 +46,39 @@ function options(values) {
 }
 
 const idOnly = new Set(['getLogs', 'maps', 'start', 'stop', 'chooseFolder', 'useDetectedFolder', 'createStarterConfig', 'botStatus',
-  'removeKey', 'openEngineGuide', 'firewallStatus', 'firewallApply', 'firewallRemove', 'openDocs', 'openConfig']);
+  'removeKey', 'openEngineGuide', 'firewallStatus', 'firewallApply', 'firewallRemove', 'openDocs', 'openConfig', 'queryServer']);
+const noArgs = new Set(['snapshot', 'copyDiagnostics', 'openLogs', 'rescanOrphans', 'rescanInstallations',
+  'checkBotUpdates', 'resetKeyStore', 'updatePlutonium', 'openKeyPage', 'firewallStatusAll', 'openReleases']);
 
 function validatePayload(action, payload) {
   if (typeof action !== 'string' || !isPlain(payload)) fail('Invalid request.');
+  if (noArgs.has(action)) return;
   if (idOnly.has(action)) { gameId(payload.id); return; }
   switch (action) {
+    case 'updateEngine':
+      if (payload.id !== 'cod4' && payload.id !== 'mw2') fail('Unsupported engine update.');
+      return;
+    case 'setUnsavedChanges':
+      if (typeof payload.dirty !== 'boolean') fail('Invalid unsaved-changes state.');
+      return;
+    case 'copyText':
+      if (typeof payload.text !== 'string' || payload.text.length > 200_000) fail('Invalid text to copy.');
+      return;
+    case 'setLocale':
+      if (typeof payload.locale !== 'string' || payload.locale.length > 20) fail('Invalid interface language.');
+      return;
     case 'setAutoRestart': gameId(payload.id); boolean(payload.enabled, 'restart setting'); return;
+    case 'setMinimizeToTray': boolean(payload.enabled, 'tray setting'); return;
+    case 'setCrashNotifications': boolean(payload.enabled, 'notification setting'); return;
     case 'copyConnectAddress': gameId(payload.id); string(payload.address, 'connect address', 256); return;
+    case 'sendConsoleCommand': gameId(payload.id); string(payload.command, 'console command', 256); return;
     case 'botAction': gameId(payload.id); string(payload.operation, 'Bot Warfare operation', 32); return;
     case 'setBotChannel': gameId(payload.id); string(payload.channel, 'Bot Warfare channel', 32); return;
     case 'setUpdateChecks': boolean(payload.enabled, 'update-check setting'); return;
     case 'saveKey': gameId(payload.id); string(payload.key, 'server key'); return;
     case 'chooseArtwork': case 'resetArtwork': gameId(payload.id); string(payload.kind, 'artwork kind', 16); return;
     case 'saveOptions': gameId(payload.id); options(payload.values); return;
-    case 'document': case 'listConfigBackups': case 'openDocument': gameId(payload.id); configTarget(payload); return;
+    case 'document': case 'listConfigBackups': case 'openDocument': case 'revealDocument': gameId(payload.id); configTarget(payload); return;
     case 'previewSettings':
       gameId(payload.id); configTarget(payload); configValues(payload.values);
       string(payload.expectedPath, 'config path', MAX_PATH, true); return;
@@ -71,7 +89,7 @@ function validatePayload(action, payload) {
     case 'restoreConfigBackup':
       gameId(payload.id); configTarget(payload); string(payload.backupId, 'backup id', 128); string(payload.token, 'preview token', 128); return;
     case 'pruneConfigBackups': gameId(payload.id); configTarget(payload); stringList(payload.ids, 'backup ids', MAX_LIST, 128); return;
-    default: // Remaining actions take no payload fields or validate their own (setLocale, copyText, setUnsavedChanges).
+    default: fail('Unknown action.');
   }
 }
 

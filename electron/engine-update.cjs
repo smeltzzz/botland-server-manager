@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const { readModArchiveAsync } = require('./archive-cpu.cjs');
 
 const PINS = Object.freeze({
@@ -132,6 +132,10 @@ function runLauncher(file, args, { cwd, timeout }) {
     const timer = setTimeout(() => {
       timedOut = true;
       try { child.kill(); } catch { /* The process may already have exited. */ }
+      if (process.platform === 'win32' && Number.isInteger(child.pid) && child.pid > 0 && typeof execFile === 'function') {
+        try { execFile('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { timeout: 10_000, windowsHide: true }, () => {}); }
+        catch { /* Best-effort tree cleanup. */ }
+      }
       // Keep the manager's busy reservation until the owned updater actually
       // closes. Releasing it after an arbitrary grace period would let another
       // file change or app quit overlap a process still writing engine files.
