@@ -6,7 +6,7 @@
 - This repo is `ServerManager/` (in this checkout under `D:\GameServers`). The app is the only way servers are set up and launched: there are no batch launchers or legacy script folders, and no code reads them. It writes configs/rotations into the _installed game folder_.
 - Setup is click-by-click: each game's Overview has a setup checklist driven by the snapshot's per-game `setup` flags (`folder`, `engine`, `plutonium`, `key`, `bots`, `config`, `maps`; `null` = not applicable), computed in `check()`.
 - Direct commits to `main`; PRs are not used (see `CONTRIBUTING.md`). CI runs on push to `main` and tags `v*`.
-- Runtime state lives in Electron `userData` under `%APPDATA%` (`settings.json`, `keys.json`, `botwarfare-sources.json`, `session-logs/`), not in the repo. Old settings in `%APPDATA%\BotLANd Server Manager` are migrated on launch by `electron/settings-migration.cjs`; staged copies are flushed and atomically published without overwriting current files.
+- Runtime state lives in Electron `userData` under `%APPDATA%` (`settings.json`, `keys.json`, `botwarfare-sources.json`, `session-logs/`), not in the repo. Old `settings.json`, `keys.json` and `botwarfare-sources.json` in `%APPDATA%\BotLANd Server Manager` are migrated on launch by `electron/settings-migration.cjs`; staged copies are flushed and atomically published without overwriting current files.
 
 ## Commands (repo root)
 
@@ -28,7 +28,7 @@
 - `npm run format` has no file glob and fails (`prettier --write` exits 2). Use `npm run format -- <paths>` or `npx prettier --write <paths>`. Source is intentionally not globally Prettier-formatted; do not reformat the repo.
 - Smoke tests need `npm run build` first:
   - `node_modules\.bin\electron.cmd tests\packaged-smoke.cjs` — synthetic data, read-only IPC, never loads a real install.
-  - `npm run test:accessibility` — axe-based accessibility smoke (runs in CI; `npm run capture:demo` adds screenshots).
+  - `npm run test:accessibility` — axe-based accessibility smoke (runs in CI; `npm run capture:demo` refreshes `docs/images/*.png` from synthetic fixtures).
   - `node_modules\.bin\electron.cmd tests\visual.cjs` — optional; uses real local setup data. Screenshots only with `BOTLAND_VISUAL_SCREENSHOTS=1`.
 
 ## Architecture
@@ -47,7 +47,7 @@
 Other main-process modules, grouped by feature:
 
 - Detection/setup: `detection.cjs` (Steam registry + `libraryfolders.vdf`), `starter-config.cjs`.
-- Bot Warfare: `botwarfare-source.cjs` → `botwarfare-download.cjs` → `botwarfare-recipes.cjs` → `botwarfare-install.cjs`, plus `mod-archive.cjs`. Explicit, upstream-only, SHA-256/inspection-checked, journaled installs. Install/Update/Reinstall always overwrite every managed file with the latest version; there is deliberately no version history, snapshot or Restore (leftover `.botland-versions-*` folders from old releases are deleted). Keep the transaction journal: it only rolls back an interrupted install, it does not retain old versions.
+- Bot Warfare: `botwarfare-source.cjs` → `botwarfare-download.cjs` → `botwarfare-recipes.cjs` → `botwarfare-install.cjs`, plus `mod-archive.cjs`. Explicit, upstream-only, SHA-256/inspection-checked, journaled installs. Install/Update/Reinstall always overwrite every managed file with the latest version; there is deliberately no version history, snapshot or Restore (leftover `.botland-versions-*` folders from old releases are deleted). Keep the transaction journal: it only rolls back an interrupted install, it does not retain old versions. ZIP inspection/planning runs through `archive-cpu.cjs`'s bounded worker pool (2 workers, 160 MiB aggregate input cap, 120 s timeout, shared queue) — keep heavy archive parsing off the main thread via its async helpers rather than calling `readModArchive` directly; tests inject fake workers and lowered limits through its constructor.
 - Plutonium: `plutonium-update.cjs` downloads the pinned official updater from `cdn.plutonium.pw` and runs `plutonium.exe -update-only` (visible window, no pipes — it hangs otherwise). It runs before a Plutonium launch at most every 6 h, is skipped while another Plutonium server or the Plutonium launcher is open, closes only the launcher process it spawned, and only blocks a launch when Plutonium is not installed.
 - CoD4/MW2 engines: the **bottom-left sidebar** (not game Overviews) exposes `engine-update.cjs`'s **explicit-only** CoD4R DedRun binary installation (pinned official IW3x bytes, not client/fast files) and IW4x updating via a pinned official launcher ZIP run with `--skip-launch --no-self-update --no-shortcuts --no-connect-protocol`. Do not update either on Start. The external IW4x launcher can change additional client files outside botLANd's control; if it fails or is interrupted after starting, retain its journal and block future Start for manual inspection rather than rolling back only some files. Never bundle engine binaries or commit `.botland-engine-stage-*` recovery folders.
 - Config/runtime: `config-backups.cjs`, `session-logs.cjs` + `log-tail.cjs`, `connect-address.cjs`, `orphan-detect.cjs`, `diagnostics.cjs`, `key-store.cjs`, `firewall-rule.cjs`, `window-state.cjs`.
@@ -58,7 +58,7 @@ Renderer:
 - State is snapshot-driven: call `window.manager`, then rely on `manager:event` state broadcasts (`App.tsx` subscribes via `window.manager.subscribe`).
 - `src/demo.ts` implements `ManagerApi` for the browser preview; `src/main.tsx` only loads it when `window.manager` is absent and `import.meta.env.DEV`.
 
-**Adding IPC**: add the preload method, a `case` in `main.cjs`'s `manager:action` switch, and the `ManagerApi` signature in `src/types.ts`. Main also validates the sender window/frame; payload validation goes through `validatePayload` (`electron/ipc-validate.cjs`) plus checks in the switch. Also implement the method in `src/demo.ts` (it implements `ManagerApi`, so `npm run build` fails otherwise); `tests/demo-parity.test.cjs` checks that the browser preview behaves like the real app. Events use `manager:event` + `subscribe`.
+**Adding IPC**: add the preload method, a `case` in `main.cjs`'s `manager:action` switch, a validation entry (either `idOnly` or a `case`) in `electron/ipc-validate.cjs`'s `validatePayload` (keep it in sync with `preload.cjs` and `src/types.ts`), and the `ManagerApi` signature in `src/types.ts`. Main also validates the sender window/frame; payload validation goes through `validatePayload` plus checks in the switch. Also implement the method in `src/demo.ts` (it implements `ManagerApi`, so `npm run build` fails otherwise); `tests/demo-parity.test.cjs` checks that the browser preview behaves like the real app. Events use `manager:event` + `subscribe`.
 
 ## Critical invariants (do not break)
 
@@ -110,4 +110,4 @@ A "sweep" is a batch of fixes/features the user asks for. When one is finished, 
 
 - Game installs, engine files, downloaded Bot Warfare mods.
 - Private launch scripts (may contain plaintext Plutonium keys), live configs/backups, logs, keys, personal paths, unredacted screenshots.
-- `.gitignore` already excludes `settings.json`, `keys.json`, `botwarfare-sources.json`, `session-logs/`, `.botland-stage-*`, `.botland-versions-*`, `*.bak-*`, `dist/`, and `release/`.
+- `.gitignore` already excludes `settings.json`, `keys.json`, `botwarfare-sources.json`, `botland-install.json`, `session-logs/`, `.botland-stage-*`, `.botland-engine-stage-*`, `.botland-engine-done-*`, `.botland-versions-*`, `*.bak-*`, `.env*`, `screenshots/`, `*.screenshot.png`, `dist/`, and `release/`.
