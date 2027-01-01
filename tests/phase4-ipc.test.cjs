@@ -17,6 +17,7 @@ async function ipcFixture(options = {}) {
     fs.readFile(path.join(electronDir, 'preload.cjs'), 'utf8'),
   ]);
   let handler;
+  const appHandlers = {};
   let window;
   let api;
   let windowLoaded;
@@ -31,6 +32,18 @@ async function ipcFixture(options = {}) {
   const invocations = [];
   let quits = 0;
   let addresses = ['192.168.10.5'];
+  let appUpdateOptions;
+  const appUpdate = {
+    status: { status: 'current', currentVersion: packageVersion, latestVersion: packageVersion, updateAvailable: false,
+      error: null, releaseUrl: null, progress: null },
+    pending: null,
+    async check() { calls.push(['checkAppUpdate']); return appUpdate.status; },
+    async prepare() { calls.push(['prepareAppUpdate']); return appUpdate.status; },
+    pendingFile() { return appUpdate.pending; },
+    async launch() { calls.push(['launchAppUpdate']); appUpdate.pending = null; return { ...appUpdate.status, status: 'launched' }; },
+    async discardPending() { calls.push(['discardAppUpdate']); appUpdate.pending = null; },
+  };
+  Object.assign(appUpdate, options.appUpdate || {});
 
   const profileFor = id => {
     if (!gameIds.has(id)) throw new Error('Invalid game id.');
@@ -101,9 +114,22 @@ async function ipcFixture(options = {}) {
       getVersion: () => packageVersion,
       requestSingleInstanceLock: () => true,
       whenReady: () => Promise.resolve(),
-      on() {},
+      on(name, callback) { appHandlers[name] = callback; },
       getPath: name => name === 'appData' ? appData : path.join(appData, 'botLANd'),
-      quit() { if (!options.expectStartupError) throw new Error('Unexpected quit.'); quits++; windowLoaded(); },
+      quit() {
+        if (!options.expectStartupError && !options.allowQuit) throw new Error('Unexpected quit.');
+        if (options.allowQuit) {
+          const event = { prevented: false, preventDefault() { this.prevented = true; } };
+          appHandlers['before-quit']?.(event);
+          if (!event.prevented) {
+            appHandlers['will-quit']?.();
+            quits++;
+            windowLoaded();
+          }
+          return;
+        }
+        quits++; windowLoaded();
+      },
     },
     BrowserWindow: FakeWindow,
     clipboard: { writeText(text) { writes.push(text); } },
@@ -158,6 +184,15 @@ async function ipcFixture(options = {}) {
     './diagnostics.cjs': require('../electron/diagnostics.cjs'),
     './artwork-cache.cjs': { ArtworkCache: class { async read() { throw new Error('Artwork cache is not used by the IPC fixture.'); } } },
     './image-dimensions.cjs': require('../electron/image-dimensions.cjs'),
+    './app-update.cjs': { AppUpdater: class {
+      constructor(options) { appUpdateOptions = options; }
+      status() { return appUpdate.status; }
+      check() { return appUpdate.check(); }
+      prepare() { return appUpdate.prepare(); }
+      pendingFile() { return appUpdate.pendingFile(); }
+      launch() { return appUpdate.launch(); }
+      discardPending() { return appUpdate.discardPending(); }
+    } },
     './artwork-protocol.cjs': { artScheme: 'botland-art', createArtworkHandler: () => () => new Response('', { status: 404 }) },
     './renderer-protocol.cjs': require('../electron/renderer-protocol.cjs'),
     './ipc-validate.cjs': require('../electron/ipc-validate.cjs'),
@@ -173,7 +208,7 @@ async function ipcFixture(options = {}) {
     './profiles.cjs': { profileFor },
     './schema.cjs': { sourceRepos: {} },
   };
-  const sandbox = { module: { exports: {} }, __dirname: electronDir, process: { platform: 'win32', arch: 'x64', env: { LOCALAPPDATA: 'unused' } }, require(request) {
+  const sandbox = { module: { exports: {} }, __dirname: electronDir, process: { platform: 'win32', arch: 'x64', env: { LOCALAPPDATA: 'unused' } }, setImmediate, require(request) {
     if (!Object.hasOwn(mocks, request)) throw new Error(`Unexpected module import: ${request}`);
     return mocks[request];
   } };
@@ -185,7 +220,7 @@ async function ipcFixture(options = {}) {
   vm.runInNewContext(preloadSource, sandbox, { filename: 'electron/preload.cjs' });
   assert.ok(api);
   function validEvent() { return { sender: window.webContents, senderFrame: window.webContents.mainFrame }; }
-  return { api, handler, validEvent, window, manager, writes, discoveries, calls, invocations,
+  return { api, handler, validEvent, window, manager, writes, discoveries, calls, invocations, appUpdate, appUpdateOptions, appHandlers,
     startupErrors, recoveryDialogs, migrationCalls, startupCalls, get quits() { return quits; },
     setAddresses(next) { addresses = next; } };
 }
@@ -197,6 +232,8 @@ test('Phase 4 bridge methods have matching ManagerApi declarations', async () =>
     'copyConnectAddress\\(id: GameId, address: string\\): Promise<boolean>',
     'setAutoRestart\\(id: GameId, enabled: boolean\\): Promise<void>',
     'rescanOrphans\\(\\): Promise<void>',
+    'checkAppUpdate\\(\\): Promise<AppUpdateStatus>',
+    'installAppUpdate\\(confirmed: boolean\\): Promise<AppUpdateStatus>',
     'updateEngine\\(id: \'cod4\' \\| \'mw2\'\\): Promise<boolean>',
     'listConfigBackups\\(id: GameId, target: ConfigTarget, mode: string\\): Promise<ConfigBackup\\[\\]>',
     'previewConfigRestore\\(id: GameId, target: ConfigTarget, mode: string, backupId: string\\): Promise<ConfigRestorePreview>',
@@ -470,4 +507,155 @@ test('migration and bootstrap failures report the error and quit without opening
       /Server manager is not ready|Invalid window/);
     assert.deepEqual(fixture.calls, []);
   }
+});
+
+test('app update installation requires explicit confirmation and a clean manager before downloading', async () => {
+  const fixture = await ipcFixture({ allowQuit: true });
+  const { api, manager, appUpdate, calls } = fixture;
+  manager.hasModWork = () => false;
+  manager.hasRunning = () => false;
+  manager.stopAll = async () => {};
+  manager.waitForSessionCleanup = async () => {};
+  manager.cancelShutdown = () => {};
+  appUpdate.status = { status: 'available', currentVersion: packageVersion, latestVersion: '9.9.9', updateAvailable: true,
+    error: null, releaseUrl: null, progress: null };
+  appUpdate.pending = '/synthetic/verified-setup.exe';
+
+  await assert.rejects(api.installAppUpdate(false), /Explicit confirmation/u);
+  await assert.rejects(api.installAppUpdate(), /Explicit confirmation/u);
+  assert.equal(calls.some(call => call[0] === 'prepareAppUpdate'), false);
+
+  await api.setUnsavedChanges(true);
+  await assert.rejects(api.installAppUpdate(true), /unsaved configuration/u);
+  assert.equal(calls.some(call => call[0] === 'prepareAppUpdate'), false);
+  await api.setUnsavedChanges(false);
+
+  manager.hasModWork = () => true;
+  await assert.rejects(api.installAppUpdate(true), /current Bot Warfare, engine, or Plutonium update/u);
+  assert.equal(calls.some(call => call[0] === 'prepareAppUpdate'), false);
+});
+
+test('confirmed app update uses the existing stop/cleanup quit guards and never launches after a failed stop', async () => {
+  const fixture = await ipcFixture({ allowQuit: true });
+  const { api, manager, appUpdate, calls } = fixture;
+  let running = true;
+  manager.hasModWork = () => false;
+  manager.hasRunning = () => running;
+  manager.stopAll = async () => { calls.push(['stopAllForAppUpdate']); };
+  manager.waitForSessionCleanup = async () => {};
+  manager.cancelShutdown = () => {};
+  appUpdate.status = { status: 'available', currentVersion: packageVersion, latestVersion: '9.9.9', updateAvailable: true,
+    error: null, releaseUrl: null, progress: null };
+  appUpdate.pending = '/synthetic/verified-setup.exe';
+
+  await api.installAppUpdate(true);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.some(call => call[0] === 'launchAppUpdate'), false);
+  assert.equal(fixture.quits, 0);
+  assert.equal(calls.some(call => call[0] === 'discardAppUpdate'), true);
+  assert.match(fixture.startupErrors.at(-1)?.[1] || '', /managed server could not be stopped/u);
+
+  // A later clean shutdown can use the same verified pending installer only if
+  // the failed attempt did not discard it; the safety path above discards it.
+  assert.equal(appUpdate.pending, null);
+  running = false;
+});
+
+test('a quit cancelled by late work discards the pending installer without launching it', async () => {
+  const fixture = await ipcFixture({ allowQuit: true });
+  const { api, manager, appUpdate, calls } = fixture;
+  let runningChecks = 0;
+  manager.hasModWork = () => false;
+  manager.hasRunning = () => ++runningChecks > 1;
+  manager.stopAll = async () => {};
+  manager.waitForSessionCleanup = async () => {};
+  manager.cancelShutdown = () => {};
+  appUpdate.status = { status: 'available', currentVersion: packageVersion, latestVersion: '9.9.9', updateAvailable: true,
+    error: null, releaseUrl: null, progress: null };
+  appUpdate.pending = '/synthetic/verified-setup.exe';
+
+  await api.installAppUpdate(true);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fixture.quits, 0);
+  assert.equal(calls.some(call => call[0] === 'launchAppUpdate'), false);
+  assert.equal(calls.some(call => call[0] === 'discardAppUpdate'), true);
+  assert.equal(appUpdate.pending, null);
+  // The failed handoff releases the IPC guard so the user can retry or keep working.
+  await api.checkAppUpdate();
+});
+
+test('unsaved edits made during an app update download abort the handoff', async () => {
+  const fixture = await ipcFixture({ allowQuit: true });
+  const { api, manager, appUpdate, calls } = fixture;
+  let finishDownload;
+  manager.hasModWork = () => false;
+  manager.hasRunning = () => false;
+  manager.stopAll = async () => { calls.push(['stopAllForAppUpdate']); };
+  manager.waitForSessionCleanup = async () => {};
+  manager.cancelShutdown = () => {};
+  appUpdate.status = { status: 'available', currentVersion: packageVersion, latestVersion: '9.9.9', updateAvailable: true,
+    error: null, releaseUrl: null, progress: null };
+  appUpdate.prepare = () => new Promise(resolve => {
+    finishDownload = () => {
+      appUpdate.pending = '/synthetic/verified-setup.exe';
+      appUpdate.status = { ...appUpdate.status, status: 'ready' };
+      resolve(appUpdate.status);
+    };
+  });
+
+  const installing = api.installAppUpdate(true);
+  await Promise.resolve();
+  await api.setUnsavedChanges(true);
+  finishDownload();
+  await installing;
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.some(call => call[0] === 'stopAllForAppUpdate'), false);
+  assert.equal(calls.some(call => call[0] === 'launchAppUpdate'), false);
+  assert.equal(fixture.quits, 0);
+  assert.equal(appUpdate.pending, null);
+  assert.match(fixture.startupErrors.at(-1)?.[0] || '', /Unsaved changes/u);
+});
+
+test('an ordinary quit failure does not discard an available app update', async () => {
+  const fixture = await ipcFixture({ allowQuit: true });
+  const { manager, appUpdate, appHandlers, calls } = fixture;
+  manager.hasModWork = () => false;
+  manager.hasRunning = () => false;
+  manager.stopAll = async () => { throw new Error('Synthetic ordinary quit failure.'); };
+  manager.cancelShutdown = () => {};
+  appUpdate.status = { status: 'available', currentVersion: packageVersion, latestVersion: '9.9.9', updateAvailable: true,
+    error: null, releaseUrl: null, progress: null };
+  const quit = { prevented: false, preventDefault() { this.prevented = true; } };
+  appHandlers['before-quit'](quit);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(quit.prevented, true);
+  assert.equal(calls.some(call => call[0] === 'discardAppUpdate'), false);
+  assert.equal(appUpdate.status.status, 'available');
+  assert.match(fixture.startupErrors.at(-1)?.[0] || '', /Could not close/u);
+});
+
+test('confirmed app update launches only after server and session cleanup', async () => {
+  const fixture = await ipcFixture({ allowQuit: true });
+  const { api, manager, appUpdate, calls } = fixture;
+  const order = [];
+  manager.hasModWork = () => false;
+  manager.hasRunning = () => false;
+  manager.stopAll = async () => { order.push('stop'); };
+  manager.waitForSessionCleanup = async () => { order.push('cleanup'); };
+  manager.cancelShutdown = () => {};
+  appUpdate.status = { status: 'available', currentVersion: packageVersion, latestVersion: '9.9.9', updateAvailable: true,
+    error: null, releaseUrl: null, progress: null };
+  appUpdate.pending = '/synthetic/verified-setup.exe';
+  appUpdate.launch = async () => { order.push('launch'); calls.push(['launchAppUpdate']); appUpdate.pending = null; return { ...appUpdate.status, status: 'launched' }; };
+
+  await api.installAppUpdate(true);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order, ['stop', 'cleanup', 'launch']);
+  assert.equal(fixture.quits, 1);
+  assert.equal(calls.some(call => call[0] === 'prepareAppUpdate'), true);
 });

@@ -49,6 +49,15 @@ export interface Game {
 export interface BotManifest { channel: string; ref: string; refType: 'tag' | 'commit'; sha256: string; date: string; repo: string; patches: string[] }
 export interface BotStatus { state: 'installed' | 'unknown' | 'not-installed'; targetPath: string; manifest: BotManifest | null; channel: 'stable' | 'development'; source: { supported: boolean; verified?: boolean; installable?: boolean; pinnedRef?: string | null; ref: string | null; notes: string; status: string } }
 export interface BotUpdate { status: string; latest: { tag?: string; commit?: string; developmentCommit?: string | null }; verified?: boolean; updateAvailable: boolean | null }
+export interface AppUpdateStatus {
+  status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error' | 'unavailable' | 'launched';
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  error: string | null;
+  releaseUrl: string | null;
+  progress: { received: number; total: number } | null;
+}
 export interface PlutoniumStatus { available: boolean; installed: boolean; updating: boolean; lastUpdated: string | null; error: string | null }
 export interface ServerLiveInfo { mapname: string | null; gametype: string | null; clients: number | null; maxClients: number | null; hostname: string | null; queriedAt: string }
 export interface Snapshot { games: Game[]; updatesEnabled: boolean; updates: Partial<Record<GameId, BotUpdate>>; detectError?: string | null; locale?: string; minimizeToTray?: boolean; crashNotifications?: boolean; plutonium: PlutoniumStatus }
@@ -91,6 +100,8 @@ export interface ManagerApi {
   botAction(id: GameId, operation: 'install' | 'update' | 'reinstall' | 'remove'): Promise<void>;
   setBotChannel(id: GameId, channel: 'stable' | 'development'): Promise<void>;
   checkBotUpdates(): Promise<void>;
+  checkAppUpdate(): Promise<AppUpdateStatus>;
+  installAppUpdate(confirmed: boolean): Promise<AppUpdateStatus>;
   setUpdateChecks(enabled: boolean): Promise<void>;
   setLocale(locale: string): Promise<void>;
   setMinimizeToTray(enabled: boolean): Promise<void>;

@@ -488,6 +488,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,[role=button]:focu
 
 .update-settings{margin-top:24px}
 .update-settings h2{font-family:'Barlow Condensed',sans-serif;text-transform:uppercase;margin:5px 0 0;font-size:22px}
+.app-update-panel{border:1px solid #44423b;border-radius:4px;padding:14px 16px;margin:16px 0;background:#22221f}
+.app-update-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.app-update-heading strong{display:block;margin-top:4px;font-size:13px}
+.app-update-panel .update-disclosure{margin-bottom:0}
 .settings-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .update-disclosure{display:flex;gap:9px;align-items:flex-start;color:#b5b3a9;font-size:12px;line-height:1.6;margin:14px 0 0}
 .update-disclosure svg{flex:none;color:#bfcba8;margin-top:2px}

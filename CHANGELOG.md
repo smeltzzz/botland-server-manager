@@ -2,6 +2,14 @@
 
 Notable changes to botLANd Server Manager are recorded here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 1.2.44
+
+### Application updates and Windows releases
+
+- Add confirmed in-app updates from the official GitHub release channel, with NSIS installer selection, size and SHA-256 verification, approved redirects, and safe shutdown before launch.
+- Publish one normalized NSIS Windows installer and a fresh `SHA256SUMS.txt`; remove the retired portable executable and stale release assets.
+- Harden update download cleanup and preserve unsaved configuration edits or running servers when an update cannot be installed safely.
+
 ## 1.2.42
 
 ### Functionality and reliability

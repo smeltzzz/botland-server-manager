@@ -5,6 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { pruneRelease } = require('../scripts/prune-release.cjs');
 const workflow = path.join(__dirname, '..', '.github', 'workflows', 'ci.yml');
+const pkg = require('../package.json');
 
 async function withRelease(run) {
   const root = path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Temp', 'opencode');
@@ -12,10 +13,11 @@ async function withRelease(run) {
   const release = await fs.mkdtemp(path.join(root, 'botland-release-test-'));
   try { await run(release); } finally { await fs.rm(release, { recursive: true, force: true }); }
 }
-const keep = ['botLANd Server Manager Setup 0.2.1.exe', 'botLANd Server Manager 0.2.1.exe'];
+const keep = ['botLANd Server Manager Setup 0.2.1.exe'];
 
-test('prunes only old versioned botLANd files after a complete build', async () => withRelease(async dir => {
-  const old = ['BotLANd Server Manager Setup 0.2.0.exe', 'BotLANd Server Manager Setup 0.2.0.exe.blockmap', 'BotLANd Server Manager 0.1.0.exe'];
+test('prunes old and stale portable files after a complete installer build', async () => withRelease(async dir => {
+  const old = ['BotLANd Server Manager Setup 0.2.0.exe', 'BotLANd Server Manager Setup 0.2.0.exe.blockmap',
+    'BotLANd Server Manager 0.1.0.exe', 'botLANd Server Manager 0.2.1.exe', 'botLANd Server Manager 0.2.1.exe.blockmap'];
   const other = ['botLANd Server Manager Setup 0.2.1.exe.blockmap', 'unrelated.exe', 'builder-debug.yml'];
   for (const name of [...keep, ...old, ...other]) await fs.writeFile(path.join(dir, name), name);
   // A checksum file from a previous build must not outlive the EXEs it names.
@@ -27,12 +29,27 @@ test('prunes only old versioned botLANd files after a complete build', async () 
   assert.equal(await fs.readFile(path.join(dir, 'win-unpacked', 'custom.txt'), 'utf8'), 'leave intact');
 }));
 
-test('does not delete old releases if the current installer or portable app is missing', async () => withRelease(async dir => {
+test('does not delete old releases if the current installer is missing', async () => withRelease(async dir => {
   const old = 'BotLANd Server Manager 0.2.0.exe';
   await fs.writeFile(path.join(dir, old), 'previous working version');
-  await fs.writeFile(path.join(dir, keep[0]), 'only installer built');
   await assert.rejects(pruneRelease(dir, '0.2.1', 'botLANd Server Manager'), /ENOENT|Missing completed release/);
   assert.equal(await fs.readFile(path.join(dir, old), 'utf8'), 'previous working version');
+}));
+
+test('recognizes GitHub dot-separated installer names and removes a same-version portable asset', async () => withRelease(async dir => {
+  const installer = 'botLANd.Server.Manager.Setup.0.2.1.exe';
+  const portable = 'botLANd.Server.Manager.0.2.1.exe';
+  const old = 'botLANd.Server.Manager.Setup.0.2.0.exe';
+  for (const name of [installer, portable, old]) await fs.writeFile(path.join(dir, name), name);
+  assert.deepEqual((await pruneRelease(dir, '0.2.1', 'botLANd Server Manager')).sort(), [portable, old].sort());
+  assert.deepEqual(await fs.readdir(dir), [installer]);
+}));
+
+test('refuses an ambiguous pair of current installers without deleting either', async () => withRelease(async dir => {
+  const names = ['botLANd Server Manager Setup 0.2.1.exe', 'botLANd.Server.Manager.Setup.0.2.1.exe'];
+  for (const name of names) await fs.writeFile(path.join(dir, name), name);
+  await assert.rejects(pruneRelease(dir, '0.2.1', 'botLANd Server Manager'), /ambiguous/iu);
+  assert.deepEqual((await fs.readdir(dir)).sort(), names.sort());
 }));
 
 test('rejects unexpected release identities without deleting files', async () => withRelease(async dir => {
@@ -42,7 +59,17 @@ test('rejects unexpected release identities without deleting files', async () =>
   assert.deepEqual((await fs.readdir(dir)).sort(), [...keep].sort());
 }));
 
-test('tagged builds publish installer, portable app and checksums with write access isolated to publication', async () => {
+test('Windows packaging is NSIS-only and the release workflow normalizes and verifies assets', async () => {
+  assert.deepEqual(pkg.build.win.target, ['nsis']);
+  assert.match(pkg.scripts['dist:win'], /--win nsis --publish never/u);
+  assert.doesNotMatch(pkg.scripts['dist:win'], /portable/iu);
+  const source = await fs.readFile(workflow, 'utf8');
+  assert.match(source, /Normalize release asset names for GitHub/u);
+  assert.match(source, /releases\/assets\/\$\(\$parts\[0\]\)/u);
+  assert.match(source, /remainingExes\.Count -ne 1/u);
+});
+
+test('tagged builds publish only the installer and checksums with write access isolated to publication', async () => {
   const source = await fs.readFile(workflow, 'utf8');
   const buildStart = source.indexOf('  windows-release:');
   const publishStart = source.indexOf('  publish-release:');
@@ -56,6 +83,9 @@ test('tagged builds publish installer, portable app and checksums with write acc
   assert.match(buildJob, /persist-credentials: false/u);
   assert.match(buildJob, /name: botland-windows-\$\{\{ github\.ref_name \}\}/u);
   assert.match(buildJob, /release\/SHA256SUMS\.txt/u);
+  assert.doesNotMatch(buildJob, /portable/iu);
+  assert.match(buildJob, /\$found\.Count -ne 1/u);
+  assert.match(publishJob, /\$assets\.Count -ne 2/u);
   assert.match(publishJob, /needs: windows-release/u);
   assert.match(publishJob, /permissions:\r?\n\s+contents: write\r?\n/u);
   assert.match(publishJob, /actions\/download-artifact@v7/u);
