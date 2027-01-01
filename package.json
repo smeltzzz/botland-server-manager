@@ -1,6 +1,6 @@
 {
   "name": "botland-server-manager",
-  "version": "1.2.43",
+  "version": "1.2.44",
   "private": true,
   "description": "A local desktop manager for Call of Duty bot servers",
   "main": "electron/main.cjs",
@@ -17,7 +17,7 @@
     "i18n:extract": "node scripts/i18n-extract.cjs",
     "prune:release": "node scripts/prune-release.cjs",
     "verify:packaged": "node scripts/verify-packaged-fuses.cjs",
-    "dist:win": "npm run build && electron-builder --win nsis portable --publish never && npm run prune:release"
+    "dist:win": "npm run build && electron-builder --win nsis --publish never && npm run prune:release"
   },
   "dependencies": {
     "fflate": "^0.8.3",
@@ -67,8 +67,7 @@
     "win": {
       "icon": "build/icon.ico",
       "target": [
-        "nsis",
-        "portable"
+        "nsis"
       ]
     },
     "electronFuses": {

@@ -45,7 +45,10 @@ async function fakeMain(t, manager) {
       onQuit();
       const quitting = event();
       handlers['before-quit'](quitting);
-      if (!quitting.prevented) allowedQuits++;
+      if (!quitting.prevented) {
+        handlers['will-quit']?.();
+        allowedQuits++;
+      }
     },
   };
   const sessionCalls = { devicePermission: 0, downloads: 0 };

@@ -179,6 +179,9 @@ export function createDemoManager(): ManagerApi {
       emit();
     },
     checkBotUpdates: async () => { snapshot.updates.cod4 = { status: 'current', latest: { tag: 'v2.1.0' }, updateAvailable: botStatuses.cod4.manifest?.ref !== 'v2.1.0' }; emit(); },
+    checkAppUpdate: async () => ({ status: 'unavailable', currentVersion: '', latestVersion: null, updateAvailable: false,
+      error: 'Application updates require the installed Windows app.', releaseUrl: null, progress: null }),
+    installAppUpdate: async confirmed => { if (!confirmed) throw new Error('Explicit confirmation is required before installing an app update.'); throw new Error('The browser preview cannot install application updates.'); },
     setUpdateChecks: async enabled => { snapshot.updatesEnabled = enabled; emit(); },
     setMinimizeToTray: async enabled => { snapshot.minimizeToTray = enabled; emit(); },
     setCrashNotifications: async enabled => { snapshot.crashNotifications = enabled; emit(); },

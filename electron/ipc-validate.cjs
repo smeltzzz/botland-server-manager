@@ -48,13 +48,16 @@ function options(values) {
 const idOnly = new Set(['getLogs', 'maps', 'start', 'stop', 'chooseFolder', 'useDetectedFolder', 'createStarterConfig', 'botStatus',
   'removeKey', 'openEngineGuide', 'firewallStatus', 'firewallApply', 'firewallRemove', 'openDocs', 'openConfig', 'queryServer']);
 const noArgs = new Set(['snapshot', 'copyDiagnostics', 'openLogs', 'rescanOrphans', 'rescanInstallations',
-  'checkBotUpdates', 'resetKeyStore', 'updatePlutonium', 'openKeyPage', 'firewallStatusAll', 'openReleases']);
+  'checkBotUpdates', 'checkAppUpdate', 'resetKeyStore', 'updatePlutonium', 'openKeyPage', 'firewallStatusAll', 'openReleases']);
 
 function validatePayload(action, payload) {
   if (typeof action !== 'string' || !isPlain(payload)) fail('Invalid request.');
   if (noArgs.has(action)) return;
   if (idOnly.has(action)) { gameId(payload.id); return; }
   switch (action) {
+    case 'installAppUpdate':
+      if (payload.confirmed !== true) fail('Explicit confirmation is required before downloading or installing botLANd.');
+      return;
     case 'updateEngine':
       if (payload.id !== 'cod4' && payload.id !== 'mw2') fail('Unsupported engine update.');
       return;

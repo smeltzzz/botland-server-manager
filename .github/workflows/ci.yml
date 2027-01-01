@@ -67,6 +67,18 @@ jobs:
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           if ($env:GITHUB_REF_NAME -cne "v$($package.version)") { throw 'Release tag does not match package.json version' }
       - run: npm run dist:win
+      - name: Normalize release asset names for GitHub
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem -LiteralPath release -File -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one installer before asset normalization.' }
+          $installer = $installers[0]
+          $normalizedName = $installer.Name -replace ' ', '.'
+          if ($normalizedName -cne $installer.Name) {
+            $destination = Join-Path -Path $installer.DirectoryName -ChildPath $normalizedName
+            if (Test-Path -LiteralPath $destination) { throw "Normalized asset name already exists: $normalizedName" }
+            Rename-Item -LiteralPath $installer.FullName -NewName $normalizedName
+          }
       - name: Verify packaged Electron security fuses
         run: npm run verify:packaged
       - name: Check exact release EXEs and write SHA-256 checksums
@@ -75,11 +87,14 @@ jobs:
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           $version = $package.version
           $name = $package.build.productName
-          $expected = @("$name Setup $version.exe", "$name $version.exe")
+          function Normalize-ReleaseName([string]$Value) {
+            return (($Value -replace '[._]+', ' ') -replace '\s+', ' ').Trim().ToLowerInvariant()
+          }
+          $expectedName = Normalize-ReleaseName -Value "$name Setup $version.exe"
           $found = @(Get-ChildItem release -File -Filter '*.exe' | Sort-Object Name)
-          if ($found.Count -ne 2) { throw 'Expected exactly one installer and one portable EXE' }
+          if ($found.Count -ne 1) { throw 'Expected exactly one installer EXE' }
           foreach ($exe in $found) {
-            if ($expected -notcontains $exe.Name -or $exe.Length -eq 0) { throw "Unexpected or empty release EXE: $($exe.Name)" }
+            if ((Normalize-ReleaseName -Value $exe.Name) -ne $expectedName -or $exe.Length -eq 0) { throw "Unexpected or empty release EXE: $($exe.Name)" }
           }
           $found | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
@@ -114,10 +129,13 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $repo = $env:GITHUB_REPOSITORY
+          function Normalize-ReleaseName([string]$Value) {
+            return (($Value -replace '[._]+', ' ') -replace '\s+', ' ').Trim().ToLowerInvariant()
+          }
           $assets = @(Get-ChildItem -LiteralPath release -File -Filter '*.exe' | ForEach-Object { $_.FullName })
           $checksums = Resolve-Path -LiteralPath release/SHA256SUMS.txt -ErrorAction Stop
           $assets += $checksums.Path
-          if ($assets.Count -ne 3) { throw 'Expected the installer, portable executable, and checksum file.' }
+          if ($assets.Count -ne 2) { throw 'Expected the installer and checksum file.' }
           $draft = gh release view $tag --repo $repo --json isDraft --jq .isDraft 2>$null
           $viewExit = $LASTEXITCODE
           if ($viewExit -eq 0) {
@@ -134,3 +152,20 @@ jobs:
           } else {
             throw 'Could not inspect the existing GitHub Release.'
           }
+          # Uploading does not remove assets from an existing release. Remove
+          # every other EXE (especially the retired portable target), then prove
+          # that the published release contains exactly the new installer.
+          $installer = Get-ChildItem -LiteralPath release -File -Filter '*.exe' | Select-Object -First 1
+          $existingAssets = @(gh release view $tag --repo $repo --json assets --jq '.assets[] | [.id, .name] | @tsv')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing release assets.' }
+          foreach ($asset in $existingAssets) {
+            $parts = $asset -split "`t", 2
+            if ($parts.Count -eq 2 -and ($parts[1]).ToLowerInvariant().EndsWith('.exe') -and $parts[1] -cne $installer.Name) {
+              gh api --method DELETE "repos/$repo/releases/assets/$($parts[0])"
+              if ($LASTEXITCODE -ne 0) { throw "Could not remove stale release EXE: $($parts[1])" }
+            }
+          }
+          $remainingAssets = @(gh release view $tag --repo $repo --json assets --jq '.assets[].name')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify published release assets.' }
+          $remainingExes = @($remainingAssets | Where-Object { $_.ToLowerInvariant().EndsWith('.exe') })
+          if ($remainingExes.Count -ne 1 -or $remainingExes[0] -cne $installer.Name) { throw 'Release must contain exactly the new installer EXE.' }

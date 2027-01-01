@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('manager', {
   botAction: (id, operation) => invoke('botAction', { id, operation }),
   setBotChannel: (id, channel) => invoke('setBotChannel', { id, channel }),
   checkBotUpdates: () => invoke('checkBotUpdates'),
+  checkAppUpdate: () => invoke('checkAppUpdate'),
+  installAppUpdate: (confirmed) => invoke('installAppUpdate', { confirmed }),
   setUpdateChecks: (enabled) => invoke('setUpdateChecks', { enabled }),
   setLocale: (locale) => invoke('setLocale', { locale }),
   setMinimizeToTray: (enabled) => invoke('setMinimizeToTray', { enabled }),

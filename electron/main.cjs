@@ -19,6 +19,7 @@ const { validatePayload } = require('./ipc-validate.cjs');
 const { readWindowState, trackWindowState } = require('./window-state.cjs');
 const { migrateSettings } = require('./settings-migration.cjs');
 const { assertBoundedArtwork } = require('./image-dimensions.cjs');
+const { AppUpdater } = require('./app-update.cjs');
 
 const engineGuides = {
   cod4: 'https://iw3x.com/setup#hosting',
@@ -76,6 +77,9 @@ const serveArtwork = createArtworkHandler({ getManager: () => manager, cache: ar
 let window;
 /** @type {ServerManager | undefined} */
 let manager;
+let appUpdater;
+let appUpdateInstalling = false;
+let pendingAppUpdate = null;
 /** @type {import('electron').Tray | null} */
 let tray = null;
 let liveOverlayIcon = null;
@@ -177,6 +181,7 @@ async function createWindow() {
   // previous capitalization of the app. Publication is atomic so an interrupted
   // copy can be retried without replacing the intact source file.
   await migrateSettings(path.join(app.getPath('appData'), 'BotLANd Server Manager'), app.getPath('userData'));
+  appUpdater = new AppUpdater({ currentVersion: app.getVersion?.() || '0.0.0', platform: process.platform, packaged: app.isPackaged });
   const modSource = new BotWarfareSource({ userData: app.getPath('userData') });
   const modInstaller = new BotWarfareInstaller({ source: modSource, localAppData: process.env.LOCALAPPDATA,
     isRunning: id => manager?.instances.get(id) || false });
@@ -226,6 +231,11 @@ async function createWindow() {
     }
   });
   window.on('close', event => {
+    if (appUpdateInstalling && !pendingAppUpdate) {
+      event.preventDefault();
+      dialog.showErrorBox('botLANd update in progress', 'Wait for the verified update download to finish or fail before closing the app.');
+      return;
+    }
     if (quitAfterStop) return;
     if (stoppingForQuit || quitPromptOpen) { event.preventDefault(); return; }
     if (manager?.data?.minimizeToTray && manager?.hasRunning?.() && ensureTray()) {
@@ -357,14 +367,15 @@ if (primaryInstance) app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler(() => false);
   // HID, serial and USB device access never has a reason to exist here.
   session.defaultSession.setDevicePermissionHandler?.(() => false);
-  // Nothing in the UI offers a download; refuse one rather than letting a
-  // dropped link or future markup write files outside the app's own paths.
+  // The app updater downloads in the main process with its own bounded fetch;
+  // never let renderer markup or a dropped link start a separate download.
   session.defaultSession.on?.('will-download', event => event.preventDefault());
   ipcMain.handle('manager:action', async (_event, action, payload = {}) => {
     if (!manager) throw new Error('Server manager is not ready.');
     if (!window || _event.sender !== window.webContents || _event.senderFrame !== window.webContents.mainFrame) throw new Error('Invalid window.');
     if (typeof action !== 'string' || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Invalid request.');
     validatePayload(action, payload);
+    if ((pendingAppUpdate || appUpdateInstalling) && !['snapshot', 'setUnsavedChanges', 'checkAppUpdate'].includes(action)) throw new Error('botLANd is preparing to install the verified update. Wait for it to finish or fail.');
     const id = payload.id;
     switch (action) {
       case 'snapshot': return manager.snapshot();
@@ -449,6 +460,8 @@ if (primaryInstance) app.whenReady().then(() => {
       case 'botAction': return manager.botAction(id, payload.operation);
       case 'setBotChannel': return manager.setBotChannel(id, payload.channel);
       case 'checkBotUpdates': return manager.checkBotUpdates(true);
+      case 'checkAppUpdate': return appUpdater.check();
+      case 'installAppUpdate': return installAppUpdate(payload.confirmed === true);
       case 'setLocale': {
         if (typeof payload.locale !== 'string' || payload.locale.length > 20) throw new Error('Invalid interface language.');
         return manager.setLocale(payload.locale);
@@ -506,8 +519,65 @@ function showInstallerBusy() {
     detail: plutonium ? 'Closing now could leave Plutonium half-updated.' : engine ? 'Closing now could leave engine files or the IW4x launcher update incomplete.' : 'Closing now could leave the mod files half-updated. The change usually takes less than a minute.',
   });
 }
+function clearPendingAppUpdate() {
+  appUpdateInstalling = false;
+  pendingAppUpdate = null;
+  appUpdater?.discardPending?.().catch(() => {});
+}
+
+function cancelDirtyAppUpdate() {
+  if ((!pendingAppUpdate && !appUpdateInstalling) || !rendererDirty) return false;
+  stoppingForQuit = false;
+  quitAfterStop = false;
+  discardConfirmed = false;
+  clearPendingAppUpdate();
+  manager?.cancelShutdown?.();
+  dialog.showErrorBox('Unsaved changes', 'Save or discard your configuration and rotation edits before installing the botLANd update. The app will remain open.');
+  return true;
+}
+
+async function installAppUpdate(confirmed) {
+  if (!confirmed) throw new Error('Explicit confirmation is required before downloading or installing botLANd.');
+  if (!appUpdater || !manager) throw new Error('The app updater is not ready.');
+  if (rendererDirty) throw new Error('Save or discard your unsaved configuration and rotation edits before installing an update.');
+  if (manager.hasModWork?.()) throw new Error('Wait for the current Bot Warfare, engine, or Plutonium update to finish before installing botLANd.');
+  const before = appUpdater.status();
+  if (before.status === 'error' || before.status === 'unavailable') throw new Error(before.error || 'The app update is not available.');
+  if (before.status === 'current') throw new Error('botLANd is already up to date.');
+  if (before.status !== 'available' && before.status !== 'ready') throw new Error('Check for app updates and approve an available release first.');
+  appUpdateInstalling = true;
+  try {
+    const status = await appUpdater.prepare();
+    const file = appUpdater.pendingFile();
+    if (!file) {
+      if (status.status === 'error' || status.status === 'unavailable') throw new Error(status.error || 'The app update could not be prepared.');
+      if (status.status === 'current') throw new Error('botLANd is already up to date.');
+      throw new Error('The update is not ready to install. Check for updates and try again.');
+    }
+    pendingAppUpdate = file;
+    // The renderer has already asked for confirmation and warned that running
+    // servers will stop. finishQuit repeats the safety checks after stopping them.
+    discardConfirmed = true;
+    setImmediate(() => {
+      finishQuit().catch(error => {
+        clearPendingAppUpdate();
+        dialog.showErrorBox('Could not install botLANd update', error.message);
+      });
+    });
+    return status;
+  } catch (error) {
+    clearPendingAppUpdate();
+    throw error;
+  }
+}
+
 async function finishQuit() {
+  if (appUpdateInstalling && !pendingAppUpdate) {
+    dialog.showErrorBox('botLANd update in progress', 'Wait for the verified update download to finish or fail before closing the app.');
+    return;
+  }
   stoppingForQuit = true;
+  if (cancelDirtyAppUpdate()) return;
   try {
     // stopAll owns the shutdown guard and waits for launch preparation as well
     // as process termination. A disappearing instance can still have a log tail
@@ -517,6 +587,7 @@ async function finishQuit() {
     if (manager?.hasModWork?.()) {
       stoppingForQuit = false;
       discardConfirmed = false;
+      if (pendingAppUpdate || appUpdateInstalling) clearPendingAppUpdate();
       manager.cancelShutdown?.();
       showInstallerBusy().catch(() => {});
       return;
@@ -524,22 +595,32 @@ async function finishQuit() {
     if (manager?.hasRunning()) {
       stoppingForQuit = false;
       discardConfirmed = false;
+      if (pendingAppUpdate || appUpdateInstalling) clearPendingAppUpdate();
       manager.cancelShutdown?.();
       dialog.showErrorBox('Servers still running', 'A managed server could not be stopped. The app will remain open so you can try again.');
       return;
     }
+    if (cancelDirtyAppUpdate()) return;
     stoppingForQuit = false;
     destroyTray();
     quitAfterStop = true;
+    // will-quit is emitted only after before-quit has approved the shutdown.
+    // Launching there prevents a late server/mod-work check from being bypassed
+    // by an installer that was started before Electron cancelled the quit.
     app.quit();
   } catch (error) {
     stoppingForQuit = false;
     discardConfirmed = false;
+    if (pendingAppUpdate || appUpdateInstalling) clearPendingAppUpdate();
     manager?.cancelShutdown?.();
     dialog.showErrorBox('Could not close', error.message);
   }
 }
 async function requestQuit() {
+  if (appUpdateInstalling && !pendingAppUpdate) {
+    dialog.showErrorBox('botLANd update in progress', 'Wait for the verified update download to finish or fail before closing the app.');
+    return;
+  }
   if (stoppingForQuit || quitPromptOpen) return;
   if (manager?.hasModWork?.()) { await showInstallerBusy().catch(() => {}); return; }
   let result;
@@ -555,14 +636,39 @@ async function requestQuit() {
   discardConfirmed = true;
   await finishQuit();
 }
+app.on('will-quit', () => {
+  // A pending download alone is not approval to replace the running app. The
+  // successful shutdown path sets quitAfterStop only after its final checks.
+  if (!pendingAppUpdate || !appUpdater || !quitAfterStop) return;
+  // The quit has already passed every before-quit guard. Hand the verified
+  // file to the detached installer only now; a cancelled quit never reaches
+  // this event and therefore never starts an installer.
+  pendingAppUpdate = null;
+  appUpdateInstalling = false;
+  appUpdater.launch().catch(error => {
+    clearPendingAppUpdate();
+    dialog.showErrorBox('Could not start botLANd update', error.message);
+  });
+});
 app.on('before-quit', event => {
-  if (stoppingForQuit || quitPromptOpen) { event.preventDefault(); return; }
+  if (stoppingForQuit || quitPromptOpen) {
+    event.preventDefault();
+    if (quitAfterStop && (pendingAppUpdate || appUpdateInstalling)) {
+      quitAfterStop = false;
+      discardConfirmed = false;
+      clearPendingAppUpdate();
+      manager?.cancelShutdown?.();
+    }
+    return;
+  }
   // Do not let a prior confirmation bypass installer work or cleanup which
   // appeared while a stop, disk-log close, or native unload prompt was pending.
   if (quitAfterStop) {
+    if (cancelDirtyAppUpdate()) { event.preventDefault(); return; }
     if (!needsQuitPrompt() && !manager?.hasPendingSessionCleanup?.()) return;
     quitAfterStop = false;
     discardConfirmed = false;
+    if (pendingAppUpdate || appUpdateInstalling) clearPendingAppUpdate();
     manager?.cancelShutdown?.();
   }
   if (!needsQuitPrompt()) {

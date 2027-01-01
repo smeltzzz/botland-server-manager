@@ -108,10 +108,10 @@ test('bot target is checked even when the slot count is non-numeric, and MW3 sta
   assert.deepEqual(validateValues({ bots_manage_fill: '12' }, opts('cod4'), 'set sv_maxclients "18"\n'), { bots_manage_fill: '12' });
 });
 
-test('release cleanup keeps a rebuilt current version whose file kept older capitalization', { skip: process.platform !== 'win32' }, async t => {
+test('release cleanup keeps the rebuilt installer and removes stale portable files', { skip: process.platform !== 'win32' }, async t => {
   const dir = await temporary(t);
-  const current = ['BotLANd Server Manager Setup 0.2.1.exe', 'BotLANd Server Manager 0.2.1.exe', 'BotLANd Server Manager Setup 0.2.1.exe.blockmap'];
+  const current = ['BotLANd Server Manager Setup 0.2.1.exe', 'BotLANd Server Manager 0.2.1.exe', 'BotLANd Server Manager Setup 0.2.1.exe.blockmap', 'BotLANd Server Manager 0.2.1.exe.blockmap'];
   for (const name of [...current, 'botLANd Server Manager 0.2.0.exe']) await fs.writeFile(path.join(dir, name), name);
-  assert.deepEqual(await pruneRelease(dir, '0.2.1', 'botLANd Server Manager'), ['botLANd Server Manager 0.2.0.exe']);
-  assert.deepEqual((await fs.readdir(dir)).sort(), [...current].sort());
+  assert.deepEqual((await pruneRelease(dir, '0.2.1', 'botLANd Server Manager')).sort(), ['BotLANd Server Manager 0.2.1.exe', 'BotLANd Server Manager 0.2.1.exe.blockmap', 'botLANd Server Manager 0.2.0.exe'].sort());
+  assert.deepEqual((await fs.readdir(dir)).sort(), ['BotLANd Server Manager Setup 0.2.1.exe', 'BotLANd Server Manager Setup 0.2.1.exe.blockmap'].sort());
 });
