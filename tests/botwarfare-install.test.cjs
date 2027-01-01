@@ -153,7 +153,7 @@ test('an update overwrites every managed file, edited ones included, and keeps u
   assert.equal(typeof f.installer.listVersions, 'undefined');
 });
 
-test('Remove deletes unchanged managed files but still leaves a file you edited', async t => {
+test('Remove deletes unchanged managed files and reports edited leftovers as unmanaged', async t => {
   const f = await fixture(t, 'cod4');
   await f.installer.install('cod4', f.game);
   const base = path.join(f.game, 'mods', 'mp_bots');
@@ -166,7 +166,17 @@ test('Remove deletes unchanged managed files but still leaves a file you edited'
   assert.equal(await exists(path.join(base, 'botland-install.json')), false);
   assert.equal(await read(wp), 'custom waypoint');
   assert.equal(await read(userFile), 'keep cfg');
-  assert.equal((await f.installer.status('cod4', f.game)).state, 'not-installed');
+  assert.equal((await f.installer.status('cod4', f.game)).state, 'unknown');
+});
+
+test('unrelated files alone do not make a removed installation look managed', async t => {
+  const f = await fixture(t, 'mw3');
+  await f.installer.install('mw3', f.game);
+  const base = path.join(f.localAppData, 'Plutonium', 'storage', 'iw5', 'mods', 'bots');
+  await fs.writeFile(path.join(base, 'notes.txt'), 'user notes');
+  await f.installer.remove('mw3', f.game);
+  assert.equal(await read(path.join(base, 'notes.txt')), 'user notes');
+  assert.equal((await f.installer.status('mw3', f.game)).state, 'not-installed');
 });
 
 test('an update deletes a managed file the new release no longer ships, even if it was edited', async t => {

@@ -91,7 +91,7 @@ test('backs up the original config byte-for-byte when saving', async () => {
   const dir = await fs.mkdtemp(path.join(root, 'botland-test-'));
   try {
     const file = path.join(dir, 'server.cfg');
-    const original = Buffer.from('set sv_maxclients "18"\r\ncustom directive\r\n', 'utf8');
+    const original = Buffer.from('set sv_maxclients "18"\r\nset rcon_password "private-fixture"\r\ncustom directive\r\n', 'utf8');
     await fs.writeFile(file, original);
     await saveConfig(file, { sv_maxclients: '24' });
     const files = await fs.readdir(dir);
@@ -99,6 +99,10 @@ test('backs up the original config byte-for-byte when saving', async () => {
     assert.ok(backup);
     assert.deepEqual(await fs.readFile(path.join(dir, backup)), original);
     assert.match(await fs.readFile(file, 'utf8'), /set sv_maxclients "24"/);
+    if (process.platform !== 'win32') {
+      assert.equal((await fs.stat(path.join(dir, backup))).mode & 0o777, 0o600, 'secret-bearing backups must not be group/other readable');
+      assert.equal((await fs.stat(file)).mode & 0o777, 0o600, 'replacement configs use the same restrictive creation mode');
+    }
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 test('cancels a start in progress before spawning a server', async () => {

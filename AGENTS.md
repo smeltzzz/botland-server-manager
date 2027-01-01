@@ -16,16 +16,18 @@
 | `npm run dev`            | Vite on `127.0.0.1:5173` (`strictPort`) + Electron. Opening the Vite page without Electron uses `src/demo.ts` fixtures; it never launches a game. |
 | `npm run build`          | `tsc --noEmit && vite build`. Typechecks only `src` + `vite.config.ts`; `electron/*.cjs` is not typechecked.                                      |
 | `npm run lint`           | ESLint over `src`, `electron`, `scripts`, `tests`, `vite.config.ts`, `eslint.config.mjs`.                                                         |
+| `npm run format`         | Prettier write limited to `.prettierrc.json`, `eslint.config.mjs`, `.github`.                                                                     |
 | `npm run format:check`   | Prettier check limited to `.prettierrc.json`, `eslint.config.mjs`, `.github`.                                                                     |
 | `npm test`               | Node test runner: `node --test tests/*.test.cjs` (no game install or network needed).                                                 |
 | `npm run dist:win`       | Build + electron-builder (NSIS + portable) → `release/`, then prune old artifacts.                                                                |
+| `npm run verify:packaged` | Read and verify all required fuses in `release/win-unpacked`; never flips fuses or launches the EXE.                                           |
 | `npm run fonts:subset`   | Regenerate the committed WOFF2 subsets from the Barlow Condensed TTFs after changing the character set.                                          |
 | `npm run i18n:extract`   | Rebuild `src/i18n/en.json` from every `t()`/`tp()` literal; see `docs/i18n.md`.                                                                   |
 
 - Before committing (per `CONTRIBUTING.md` + CI): `npm test`, `npm run build`, `npm run lint`, `npm run format:check`.
 - Single test file: `node --test tests/core.test.cjs`
 - Single case: `node --test --test-name-pattern="renders engine-specific rotations" tests/core.test.cjs`
-- `npm run format` has no file glob and fails (`prettier --write` exits 2). Use `npm run format -- <paths>` or `npx prettier --write <paths>`. Source is intentionally not globally Prettier-formatted; do not reformat the repo.
+- `npm run format` formats the same explicit tooling/workflow scope as `npm run format:check`. Use `npm run format -- <paths>` or `npx prettier --write <paths>` for another scoped set. Source is intentionally not globally Prettier-formatted; do not reformat the repo.
 - Smoke tests need `npm run build` first:
   - `node_modules\.bin\electron.cmd tests\packaged-smoke.cjs` — synthetic data, read-only IPC, never loads a real install.
   - `npm run test:accessibility` — axe-based accessibility smoke (runs in CI; `npm run capture:demo` refreshes `docs/images/*.png` from synthetic fixtures).
@@ -82,7 +84,7 @@ Renderer:
 
 On push to `main` and tags `v*`: `npm ci` → `npm test` → `npm run build` → packaged smoke → accessibility smoke → `npm run lint` → `npm run format:check` → `npm audit --audit-level=high` → Gitleaks full-history scan.
 
-Tag releases (`v*`) additionally require the tag to equal `v<package.json version>`, run `npm run dist:win`, verify exactly two EXEs (installer + portable), write `release/SHA256SUMS.txt`, upload provenance attestations, upload the EXEs + checksums as a workflow artifact, and automatically publish them as a GitHub Release (latest tag becomes the Latest release). The build job has no repository write permission or persisted checkout credential; only the artifact-only publication job receives `contents:write`. Builds are unsigned, so SmartScreen warnings are expected. `dist/` and `release/` are generated/gitignored; use `npm run build` for routine verification mid-work, and `dist:win` only at the end of a sweep (see below).
+Tag releases (`v*`) additionally require the tag to equal `v<package.json version>`, run `npm run dist:win`, verify every required fuse in the unpacked Electron executable with `npm run verify:packaged`, verify exactly two EXEs (installer + portable), write `release/SHA256SUMS.txt`, upload provenance attestations, upload the EXEs + checksums as a workflow artifact, and automatically publish them as a GitHub Release (latest tag becomes the Latest release). The build job has no repository write permission or persisted checkout credential; only the artifact-only publication job receives `contents:write`. Builds are unsigned, so SmartScreen warnings are expected. `dist/` and `release/` are generated/gitignored; use `npm run build` for routine verification mid-work, and `dist:win` only at the end of a sweep (see below).
 
 ## End of every sweep (required)
 

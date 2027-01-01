@@ -58,6 +58,35 @@ test('a post-spawn updater error keeps the update active until the process close
   assert.equal(settled, true);
 });
 
+test('a timed-out updater kills its owned Windows process tree and still waits for close', async () => {
+  const child = new EventEmitter();
+  child.pid = 4243;
+  child.killCalls = 0;
+  child.kill = () => { child.killCalls++; return true; };
+  const taskkills = [];
+  let settled = false;
+  const work = runUpdater('C:\\Example\\plutonium.exe', ['-update-only'], {
+    cwd: 'C:\\Example', timeout: 15, platform: 'win32',
+    spawnProcess: () => child,
+    execProcess: (file, args, options, callback) => {
+      taskkills.push({ file, args, options });
+      callback(null, '', '');
+    },
+  });
+  work.then(() => { settled = true; }, () => { settled = true; });
+  child.emit('spawn');
+  try {
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(child.killCalls, 1);
+    assert.deepEqual(taskkills.map(call => call.args), [['/PID', '4243', '/T', '/F']]);
+    assert.equal(taskkills[0].file, 'taskkill.exe');
+    assert.equal(taskkills[0].options.windowsHide, true);
+    assert.equal(settled, false, 'a surviving process must keep the update reservation active');
+  } finally { child.emit('close', null); }
+  await assert.rejects(work, /took too long and was stopped/u);
+  assert.equal(settled, true);
+});
+
 test('the updater download is pinned, size-limited and only follows plutonium.pw redirects', async () => {
   assert.deepEqual(await downloadUpdater({ fetch: async () => respond(), sha256: digest }), payload);
   await assert.rejects(downloadUpdater({ fetch: async () => respond() }), /did not match the verified version/);

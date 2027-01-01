@@ -83,6 +83,37 @@ async function regular(file) {
     return await fs.readFile(file);
   } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
+async function present(file) {
+  await noLinks(file);
+  try {
+    const stat = await fs.lstat(file);
+    if (!stat.isFile()) throw new Error('Bot Warfare target is not a regular file.');
+    return true;
+  } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
+async function managedFilesPresent(id, folder) {
+  const markers = id === 'cod4'
+    ? ['z_svr_bots.iwd', 'maps/mp/gametypes/_callbacksetup.gsx', 'scriptdata/botnames.txt']
+    : id === 'mw2' ? ['z_svr_bots.iwd']
+      : id === 'bo1' ? ['description.txt', 'mod.ff', 'mp_bots.iwd']
+        : id === 'bo2' ? ['bots.gsc', 'bots_adapter_pt6.gsc'] : ['z_svr_bots.iwd'];
+  if ((await Promise.all(markers.map(name => present(within(folder, name))))).some(Boolean)) return true;
+  // Waypoints have release-specific names, so a manifest is no longer available
+  // after Remove. Look for the managed CSV family rather than declaring the
+  // folder clean while an edited waypoint is still being loaded by the game.
+  if (id !== 'cod4' && id !== 'mw2') return false;
+  const relative = 'scriptdata/waypoints';
+  const directory = within(folder, relative);
+  await noLinks(directory);
+  let entries;
+  try { entries = await fs.readdir(directory, { withFileTypes: true }); }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  for (const entry of entries) {
+    if (!entry.name.toLowerCase().endsWith('.csv')) continue;
+    if (await present(within(folder, `${relative}/${entry.name}`))) return true;
+  }
+  return false;
+}
 async function mkdirSafe(dir) { await noLinks(dir); await fs.mkdir(dir, { recursive: true }); await noLinks(dir); }
 // Directory sync is not supported by all Windows filesystems/Node builds. File
 // syncs are mandatory; directory syncs are best effort on Windows only.
@@ -215,10 +246,10 @@ class BotWarfareInstaller {
       const paths = await this.paths(id, gamePath);
       await this.recover(id, paths);
       const manifest = await readManifest(paths.folder, id);
-      const markers = id === 'bo1' ? ['mod.ff', 'mp_bots.iwd'] :
-        id === 'bo2' ? ['bots.gsc', 'bots_adapter_pt6.gsc'] : ['z_svr_bots.iwd'];
-      const unknown = !manifest && (await Promise.all(markers.map(name => regular(within(paths.folder, name)))))
-        .some(bytes => bytes !== null);
+      // A manifest is the proof of a managed installation. If Remove preserved
+      // an edited owned file, report those files as unmanaged instead of
+      // incorrectly saying that nothing remains for the game to load.
+      const unknown = !manifest && await managedFilesPresent(id, paths.folder);
       return { state: manifest ? 'installed' : unknown ? 'unknown' : 'not-installed',
         targetPath: paths.folder, manifest };
     });

@@ -67,6 +67,8 @@ jobs:
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           if ($env:GITHUB_REF_NAME -cne "v$($package.version)") { throw 'Release tag does not match package.json version' }
       - run: npm run dist:win
+      - name: Verify packaged Electron security fuses
+        run: npm run verify:packaged
       - name: Check exact release EXEs and write SHA-256 checksums
         shell: pwsh
         run: |
