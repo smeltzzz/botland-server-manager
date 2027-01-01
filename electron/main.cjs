@@ -18,6 +18,7 @@ const { rendererScheme, rendererEntryUrl, rendererSchemeRegistration, createRend
 const { validatePayload } = require('./ipc-validate.cjs');
 const { readWindowState, trackWindowState } = require('./window-state.cjs');
 const { migrateSettings } = require('./settings-migration.cjs');
+const { assertBoundedArtwork } = require('./image-dimensions.cjs');
 
 const engineGuides = {
   cod4: 'https://iw3x.com/setup#hosting',
@@ -53,6 +54,9 @@ const serveRenderer = createRendererHandler();
 // is only re-encoded when the source is much wider than the display size.
 function encodeArtwork(buffer, { mime, width }) {
   try {
+    // Decode only after the container header proves a bounded pixel count;
+    // a small compressed file can otherwise expand to an enormous bitmap.
+    assertBoundedArtwork(buffer, mime);
     const image = nativeImage.createFromBuffer(buffer);
     if (image.isEmpty()) return null;
     const size = image.getSize();
@@ -66,7 +70,7 @@ function encodeArtwork(buffer, { mime, width }) {
     return jpeg.length ? { body: jpeg, mime: 'image/jpeg' } : null;
   } catch { return null; }
 }
-const artworkCache = new ArtworkCache({ encode: encodeArtwork });
+const artworkCache = new ArtworkCache({ encode: encodeArtwork, validate: true });
 const serveArtwork = createArtworkHandler({ getManager: () => manager, cache: artworkCache });
 /** @type {import('electron').BrowserWindow | undefined} */
 let window;

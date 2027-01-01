@@ -540,7 +540,7 @@
   "Reload interface": "Reload interface",
   "Reload the interface to continue. If it happens again, copy diagnostics from the dashboard afterward and report the message above.": "Reload the interface to continue. If it happens again, copy diagnostics from the dashboard afterward and report the message above.",
   "Remove": "Remove",
-  "Remove Bot Warfare from {game}? This deletes managed mod files. Back up any custom changes first.": "Remove Bot Warfare from {game}? This deletes managed mod files. Back up any custom changes first.",
+  "Remove Bot Warfare from {game}? This deletes unmodified managed files. Edited files are left in place and reported as unmanaged. Back up any custom changes first.": "Remove Bot Warfare from {game}? This deletes unmodified managed files. Edited files are left in place and reported as unmanaged. Back up any custom changes first.",
   "Remove files": "Remove files",
   "Remove key": "Remove key",
   "Remove rule": "Remove rule",

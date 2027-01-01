@@ -270,8 +270,12 @@ async function saveConfig(file, values, opts = {}) {
     const temp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomUUID()}.tmp`);
     let replaced = false;
     try {
-      await fs.writeFile(backup, original, { flag: 'wx' });
-      await fs.writeFile(temp, encode(updated, decoded), { flag: 'wx' });
+      // Configs and backups can contain plaintext rcon passwords, GUIDs and
+      // server keys. Create both new files with owner-only permissions where
+      // the filesystem supports modes (Windows ACLs remain the platform's
+      // responsibility), while retaining exclusive creation.
+      await fs.writeFile(backup, original, { flag: 'wx', mode: 0o600 });
+      await fs.writeFile(temp, encode(updated, decoded), { flag: 'wx', mode: 0o600 });
       // Recheck after the awaited writes so an editor change is not silently replaced.
       if (!(await checkedConfigBytes(file, opts)).equals(original)) throw new Error('Config changed since preview. Refresh and review your edits again.');
       if (opts.root) await assertSafeDescendant(opts.root, file, { rejectHardLinks: true });

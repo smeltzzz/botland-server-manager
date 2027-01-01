@@ -787,7 +787,7 @@ export default function App() {
     if (isGameBusy(target.id) || target.modBusy || target.status !== 'stopped' || !target.installed) return;
     const prompts: Partial<Record<BotOperation, string>> = {
       reinstall: t('Reinstall the latest Bot Warfare for {game}? Every Bot Warfare file, including any you edited such as waypoints, is overwritten. The old files are not kept.', { game: target.short }),
-      remove: t('Remove Bot Warfare from {game}? This deletes managed mod files. Back up any custom changes first.', { game: target.short }),
+      remove: t('Remove Bot Warfare from {game}? This deletes unmodified managed files. Edited files are left in place and reported as unmanaged. Back up any custom changes first.', { game: target.short }),
     };
     if (operation === 'install' && currentBotState?.status?.state === 'unknown' && !await confirmAction(t('Bot Warfare files already exist for {game} that botLANd did not install. Install replaces them with the latest version and the old files are not kept. Continue?', { game: target.short }), { danger: true, confirmLabel: t('Install anyway') })) return;
     if (prompts[operation] && !await confirmAction(prompts[operation], { danger: true, confirmLabel: operation === 'remove' ? t('Remove files') : t('Reinstall') })) return;

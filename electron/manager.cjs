@@ -8,7 +8,7 @@ const { StringDecoder } = require('node:string_decoder');
 const { profiles, order, profileFor, bootstrapPath } = require('./profiles.cjs');
 const { parseConfig, readDocument, previewConfig, saveConfig, parseEntries, withoutBlockComments, decode } = require('./config.cjs');
 const { schemaFor, sourceRepos } = require('./schema.cjs');
-const { findArtwork, imageMeta } = require('./artwork.cjs');
+const { findArtwork, imageMeta, validateArtwork } = require('./artwork.cjs');
 const { scanMaps, modeOptions, rotationText, writeRotation } = require('./maps.cjs');
 const { detectSteamGames, inspectGameFolder } = require('./detection.cjs');
 const { createStarterConfig: writeStarterConfig } = require('./starter-config.cjs');
@@ -140,12 +140,26 @@ class ServerManager {
     }
     let text;
     try { text = await fs.readFile(this.settingsPath, 'utf8'); }
-    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    catch (error) {
+      if (error.code === 'ENOENT') return null;
+      // A transient permission or I/O error is not proof that the file is
+      // corrupt. Do not replace it with defaults and risk losing recoverable
+      // settings; surface the error and leave the original untouched.
+      throw error;
+    }
     let stored;
     try { stored = JSON.parse(text); } catch { stored = undefined; }
     if (!isPlainObject(stored)) {
       const backup = `${this.settingsPath}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-      await fs.copyFile(this.settingsPath, backup);
+      // Never overwrite an earlier recovery copy, even if two launches happen
+      // in the same millisecond. The backup is the only copy of the bad bytes.
+      await fs.copyFile(this.settingsPath, backup, fs.constants.COPYFILE_EXCL);
+      this.data = { games: {}, updatesEnabled: true, locale: 'en', minimizeToTray: false, crashNotifications: false };
+      // Replace the malformed file as well as using defaults in memory. Otherwise
+      // every launch repeats the warning until some unrelated settings write.
+      // persist() uses a flushed temporary file and an atomic rename; if that
+      // fails, initialization fails closed and the preserved original remains.
+      await this.persist(this.data);
       return backup;
     }
     if (typeof stored.updatesEnabled === 'boolean') this.data.updatesEnabled = stored.updatesEnabled;
@@ -175,7 +189,7 @@ class ServerManager {
       try {
         // Flush the bytes before the rename: a power loss must not leave a
         // truncated preferences file behind a name that looks valid.
-        const handle = await fs.open(temp, 'w');
+        const handle = await fs.open(temp, 'wx', 0o600);
         try {
           await handle.writeFile(contents, 'utf8');
           await handle.sync();
@@ -989,7 +1003,7 @@ class ServerManager {
     const result = await dialog.showOpenDialog(dialogWindow, { title: `Choose ${kind} artwork`, properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp'] }] });
     if (result.canceled || !result.filePaths[0]) return false;
     const selected = result.filePaths[0];
-    if (!await imageMeta(selected)) throw new Error('Image must be a valid JPG, PNG or WebP under 6 MB.');
+    if (!await imageMeta(selected) || !await validateArtwork(selected)) throw new Error('Image must be a valid JPG, PNG or WebP under 6 MB with supported dimensions.');
     await this.updateSettings(data => { data.games[id] = { ...data.games[id], artwork: { ...data.games[id]?.artwork, [kind]: selected } }; });
     return true;
   }

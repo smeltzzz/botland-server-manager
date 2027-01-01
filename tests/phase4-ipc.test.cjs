@@ -157,6 +157,7 @@ async function ipcFixture(options = {}) {
     },
     './diagnostics.cjs': require('../electron/diagnostics.cjs'),
     './artwork-cache.cjs': { ArtworkCache: class { async read() { throw new Error('Artwork cache is not used by the IPC fixture.'); } } },
+    './image-dimensions.cjs': require('../electron/image-dimensions.cjs'),
     './artwork-protocol.cjs': { artScheme: 'botland-art', createArtworkHandler: () => () => new Response('', { status: 404 }) },
     './renderer-protocol.cjs': require('../electron/renderer-protocol.cjs'),
     './ipc-validate.cjs': require('../electron/ipc-validate.cjs'),

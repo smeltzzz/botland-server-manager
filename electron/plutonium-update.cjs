@@ -105,7 +105,8 @@ async function downloadUpdater({ fetch: fetcher = globalThis.fetch, url = UPDATE
 
 // The updater must run like a double-click: with redirected pipes or a hidden
 // window it never exits. Its own small progress window shows briefly instead.
-function runUpdater(file, args, { cwd, timeout, onSpawn = () => {}, spawnProcess = spawn }) {
+function runUpdater(file, args, { cwd, timeout, onSpawn = () => {}, spawnProcess = spawn,
+  execProcess = execFile, platform = process.platform }) {
   return new Promise((resolve, reject) => {
     let child;
     try { child = spawnProcess(file, args, { cwd, windowsHide: false, stdio: 'ignore', shell: false }); }
@@ -114,7 +115,22 @@ function runUpdater(file, args, { cwd, timeout, onSpawn = () => {}, spawnProcess
     let processError = false;
     child.once('spawn', () => { spawned = true; onSpawn(child.pid); });
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeout);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill(); } catch { /* The process may already have exited. */ }
+      // Killing only the direct child can leave an updater descendant writing
+      // Plutonium files after botLANd has released its update reservation.
+      // taskkill /T targets the tree rooted at this spawned PID, never a
+      // process discovered later or an unrelated launcher.
+      if (platform === 'win32' && Number.isInteger(child.pid) && child.pid > 0 && typeof execProcess === 'function') {
+        try {
+          execProcess('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'],
+            { timeout: 10_000, windowsHide: true }, () => {});
+        } catch { /* Best-effort tree cleanup; close remains the completion guard. */ }
+      }
+      // Do not release the reservation on a timer: if the owned process (or a
+      // descendant) survives, another update or quit must not overlap it.
+    }, timeout);
     child.once('error', () => {
       if (spawned) { processError = true; return; }
       clearTimeout(timer);

@@ -1,6 +1,8 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { profileFor } = require('./profiles.cjs');
+const { readFileBounded } = require('./path-safety.cjs');
+const { assertBoundedArtwork } = require('./image-dimensions.cjs');
 
 const MAX_ARTWORK_BYTES = 6_000_000;
 
@@ -59,6 +61,19 @@ async function imageMeta(file) {
     } finally { await handle.close(); }
   } catch { return null; }
 }
+// Explicitly selected images get an early, bounded dimension check so the user
+// gets a useful picker error instead of a broken artwork URL later. Steam cache
+// discovery remains lightweight; the production artwork cache validates again
+// immediately before serving or decoding the actual bytes.
+async function validateArtwork(file) {
+  try {
+    const bytes = await readFileBounded(file, MAX_ARTWORK_BYTES);
+    const mime = mimeFor(bytes);
+    if (!mime) return null;
+    const { width, height } = assertBoundedArtwork(bytes, mime);
+    return { mime, width, height };
+  } catch { return null; }
+}
 async function findArtwork(id, kind, override, extraRoots = []) {
   profileFor(id);
   if (!Object.hasOwn(fileNames, kind)) throw new Error('Unknown artwork type.');
@@ -90,4 +105,4 @@ async function findArtwork(id, kind, override, extraRoots = []) {
   }
   return null;
 }
-module.exports = { findArtwork, imageMeta, mimeFor, cacheRoots, appIds, steamAppIds, fileNames, MAX_ARTWORK_BYTES };
+module.exports = { findArtwork, imageMeta, validateArtwork, mimeFor, cacheRoots, appIds, steamAppIds, fileNames, MAX_ARTWORK_BYTES };

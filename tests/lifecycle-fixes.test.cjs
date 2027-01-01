@@ -701,6 +701,11 @@ test('unreadable settings are preserved and replaced by defaults; bad stored val
   assert.equal(await fs.readFile(backup, 'utf8'), '{ "root": "D:\\\\x", "games": ');
   assert.equal(manager.data.root, undefined);
   assert.deepEqual(manager.data.games, {});
+  const recovered = JSON.parse(await fs.readFile(settings, 'utf8'));
+  assert.equal(recovered.updatesEnabled, true);
+  assert.deepEqual(recovered.games, {});
+  const restarted = new ServerManager(settings, () => {});
+  assert.equal(await restarted.initialize(), null, 'a recovered file must not warn again on the next launch');
   await fs.writeFile(settings, JSON.stringify({ root: dir, games: {
     cod4: { port: 'abc', mode: 'dom;quit', shuffle: 'yes', selectedMaps: ['mp_ok', 'bad map', 'mp_ok', 3], gamePath: 7, lan: 'no', artwork: 'C:\\x.png' },
     mw2: [], unknown: { port: 30000 },

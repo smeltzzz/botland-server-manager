@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { MAX_ARTWORK_BYTES } = require('./artwork.cjs');
+const { assertBoundedArtwork } = require('./image-dimensions.cjs');
 
 // Covers render at roughly 370 CSS px and the game hero at up to about 1100;
 // at 2x device pixels these widths are plenty without shipping multi-megabyte
@@ -42,11 +43,15 @@ async function boundedRead(file, meta) {
 // Six games × cover/hero/logo = 18 entries, so the default limit holds every
 // image a full visit touches without re-encoding on the way back.
 class ArtworkCache {
-  constructor({ encode = null, limit = 24, maxBytes = 32_000_000 } = {}) {
+  constructor({ encode = null, validate = false, limit = 24, maxBytes = 32_000_000 } = {}) {
     if (!Number.isSafeInteger(limit) || limit < 0 || !Number.isSafeInteger(maxBytes) || maxBytes < 0) {
       throw new RangeError('Artwork cache limits must be non-negative integers.');
     }
     this.encode = typeof encode === 'function' ? encode : null;
+    // Production enables header validation so even a logo or a failed downscale
+    // cannot send an unbounded image to the renderer. Tests and other callers
+    // can retain the lightweight signature-only cache behavior by default.
+    this.validate = validate === true;
     this.limit = limit;
     this.maxBytes = maxBytes;
     this.entries = new Map();
@@ -83,6 +88,7 @@ class ArtworkCache {
   }
   async #load(meta, kind, etag) {
     const original = await boundedRead(meta.file, meta);
+    if (this.validate) assertBoundedArtwork(original, meta.mime);
     let body = original;
     let mime = meta.mime;
     const width = widths[kind];
