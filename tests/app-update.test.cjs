@@ -84,7 +84,8 @@ test('a newer release downloads and verifies only the installer before detached 
   const file = updater.pendingFile();
   assert.ok(file);
   assert.deepEqual(await fs.readFile(file), bytes);
-  assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+  // Windows does not preserve POSIX permission bits on the downloaded file.
+  if (process.platform !== 'win32') assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
   assert.equal((await updater.launch()).status, 'launched');
   assert.equal(launches.length, 1);
   assert.equal(launches[0].file, file);
